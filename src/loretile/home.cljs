@@ -18,6 +18,7 @@
             [reagent.core :as r]
             [loretile.chat :as chat]
             [loretile.filters :as filters]
+            [loretile.final :as final]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.identity :as identity]
             [loretile.notice :as notice]
@@ -421,10 +422,10 @@
        (when voc [filters/editor {:initial (:query data) :lang :view :rows 3 :vocabulary-of voc :on-change #(do (reset! text %) (rerun! %))}])
        [:div.tile.card-tile-preview {:class "small"} [answer x @res]]
        [:div.row
-        (when ok? [:button.primary.tile-card-add {:disabled @busy :on-click #(add false)} (t :ui/home-add-to)])
+        (when ok? [final/button :button.primary.tile-card-add {:disabled @busy :on-click #(add false)} (t :ui/home-add-to)])
         (when (and ok? (not (store/read-only? (:graph data))))
-          [:button.tile-card-watch {:disabled @busy :on-click #(add true)} (t :ui/home-add-watch)])
-        [:button.link {:on-click #(chat/resolve-card! c)} (t :ui/cancel)]]])))
+          [final/button :button.tile-card-watch {:disabled @busy :on-click #(add true)} (t :ui/home-add-watch)])
+        [final/button :button.link {:on-click #(chat/resolve-card! c)} (t :ui/cancel)]]])))
 
 (defn propose!
   "The assistant's tile card for {title graph query display why}: the query is

@@ -12,7 +12,7 @@
 // Usage: node test/filters-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> also saves screenshots there.
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -110,7 +110,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check((await titles()).join() === [T.a, T.b].join(), `«Show on the map» → a view of the matching nodes (${await titles()})`);
     check(/фильтр/.test(await text('.vb-words')), 'the view bar names the step: ' + await text('.vb-words'));
     await shot('filter-applied');
-    await page.click('.fx-save');
+    await live(page, '.fx-save');
     await page.waitForSelector('.fx-item');
     let fs = await stored();
     check(fs.length === 1 && fs[0].title === 'Команда альфа' && fs[0].scope === ONT && fs[0].owner === 'Вера', 'saved on the server under the ontology, its owner the Settings name');
@@ -139,7 +139,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.fx-item .fx-edit');
     await page.waitForSelector('.fx-item .fx-input');
     await retype('.fx-item .fx-input', 'replicas > 2');
-    await page.click('.fx-item .fx-save');
+    await live(page, '.fx-item .fx-save');
     await page.waitForFunction(() => /replicas > 2/.test((document.querySelector('.fx-list .fx-text') || {}).textContent || ''), { timeout: 10000 }).catch(() => {});
     fs = await stored();
     check(fs.length === 1 && fs[0].text === 'replicas > 2', 'Edit changes its text in place');
@@ -160,7 +160,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(await page.evaluate(() => document.querySelectorAll('.card-filter').length === 1), 'one card: only the fitting proposal');
     check(/Сервисы команды beta/.test(await text('.card-filter')) && /replicas > 1/.test(await text('.card-filter .fx-shadow')), 'the card: why, and the text coloured in its editor');
     await shot('filter-card');
-    await page.click('.card-filter .fx-save');
+    await live(page, '.card-filter .fx-save');
     await page.waitForFunction(() => !document.querySelector('.card-filter'), { timeout: 10000 }).catch(() => {});
     fs = await stored();
     check(fs.map((f) => f.title).sort().join() === 'Бета,Команда альфа', 'saved from the card: both filters on the server');
@@ -229,7 +229,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
         `${label}: delete asks inside the row, the question within the panel`);
       if (label !== 'phone-390') { await page.click('.fx-confirm .fx-delete-no'); await sleep(150); check(!(await has('.fx-confirm')) && (await stored()).length === 3, `${label}: Cancel keeps it`); }
       else {
-        await page.click('.fx-confirm .fx-delete-yes');
+        await live(page, '.fx-confirm .fx-delete-yes');
         await page.waitForFunction(() => document.querySelectorAll('.fx-item').length === 2, { timeout: 10000 }).catch(() => {});
         check((await stored()).length === 2, `${label}: Delete removes it`);
       }
@@ -245,7 +245,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.fx-item .fx-delete');
     await page.waitForSelector('.fx-item .fx-delete-yes');
     check((await stored()).length === 2, 'Delete asks first: nothing removed yet');
-    await page.click('.fx-item .fx-delete-yes');
+    await live(page, '.fx-item .fx-delete-yes');
     await page.waitForFunction(() => document.querySelectorAll('.fx-item').length === 1, { timeout: 10000 }).catch(() => {});
     check((await stored()).length === 1, 'Delete removes it from the server');
 

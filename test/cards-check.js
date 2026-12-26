@@ -15,8 +15,10 @@
 // is sent, the field is named, the card stays.
 // Two presses within half a second never decide two things (loretile.final): the
 // second press of a double one — the wizard's last «Next», a decision above, the
-// shade of the menu or the palette over a card — decides nothing, by mouse, touch
-// and keyboard; the focus stays on it. Card after card every 0.6 s loses no press.
+// shade of the menu or the palette over a card, the Enter that closed the palette —
+// decides nothing, by mouse, touch and keyboard; the focus stays on it; a decision
+// that comes by itself late in a press's rest has its own. Card after card every
+// 0.6 s loses no press.
 // Usage: node test/cards-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
 const fs = require('fs');
@@ -24,7 +26,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
-const { startApp, live, rested } = require('./lib/app');
+const { startApp, pressAt, live, rested } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -194,13 +196,12 @@ const b64 = (s) => Buffer.from(s, 'base64url');
       await page.setViewport({ width: w, height: h, isMobile: touch, hasTouch: touch });
       await page.reload({ waitUntil: 'networkidle0' });
       check(await until(() => document.querySelectorAll('.task-card').length === 4 && document.querySelector('.task-card .wizard-next')), how + ': a card whose form is a wizard, three plain ones under it');
-      const press = (p) => (touch ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y));
+      const press = (p, at) => pressAt(page, p, { at });
       const spot = (sel) => page.$eval(sel, (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
       const card = (id) => `.task-card[data-id="${id}${n}"]`, out = (id, o) => `${card(id)} .task-outcome[data-outcome="${o}"]`;
       // «Next», then 220 ms after it a press on what came to its place — which one, the layout says: it is aimed at
-      let t;
-      const next = async (came, sel) => { const p = await spot(card('W') + ' .wizard-next'); t = Date.now(); await press(p); await page.waitForSelector(came, { timeout: 5000 });
-        const q = await spot(sel); await sleep(Math.max(0, 220 - (Date.now() - t))); await press(q); return Date.now() - t; };
+      const next = async (came, sel) => { const at = await press(await spot(card('W') + ' .wizard-next')); await page.waitForSelector(came, { timeout: 5000 });
+        return await press(await spot(sel), at + 220) - at; };
       await sleep(1000);
       let ms = await next(card('W') + ' .wizard-page[data-page="last"]', out('Z', 'reject')); await sleep(1000);
       check(await status('Z' + n) === 'open', `${how}: the wizard's page turned, the card under it moved: the second press (${ms} ms) decides nothing there: ${await status('Z' + n)}`);
@@ -213,10 +214,10 @@ const b64 = (s) => Buffer.from(s, 'base64url');
       check(await page.evaluate((s) => document.activeElement === document.querySelector(s) && !document.activeElement.hasAttribute('aria-disabled'), out('W', 'reject')), how + ': a key decides nothing either, and the focus stays on it');
       // a decided card leaves, the next comes to its place, under the second press
       await page.waitForSelector(out('X', 'approve') + ':not([aria-disabled="true"])', { timeout: 5000 });
-      const p = await spot(out('X', 'approve')); t = Date.now(); await press(p);
+      const p = await spot(out('X', 'approve')), first = await press(p);
       await until((s) => !document.querySelector(s), 5000, card('X'));
-      const gone = Date.now() - t; await sleep(Math.max(0, 220 - gone)); await press(p); await sleep(1000);
-      check(await status('X' + n) === 'decided' && await status('Y' + n) === 'open', `${how}: «Approve» pressed twice decides its card, not the next that came to its place (${gone} ms): ${await status('X' + n)}, ${await status('Y' + n)}`);
+      await press(p, first + 220); await sleep(1000);
+      check(await status('X' + n) === 'decided' && await status('Y' + n) === 'open', `${how}: «Approve» pressed twice decides its card, not the next that came to its place: ${await status('X' + n)}, ${await status('Y' + n)}`);
       // a moment later they decide
       if (await page.$(out('W', 'reject'))) { await page.focus(out('W', 'reject')); await page.keyboard.press('Enter'); await until((s) => !document.querySelector(s), 10000, card('W')); }
       for (const id of ['Z', 'Y']) if (await page.$(card(id))) { await live(page, out(id, 'approve')); await until((s) => !document.querySelector(s), 10000, card(id)); }
@@ -233,32 +234,61 @@ const b64 = (s) => Buffer.from(s, 'base64url');
         await show(true); await page.waitForSelector(cover); await sleep(1000);
         const at = await page.evaluate((cover) => [...document.querySelectorAll('.task-outcome')].flatMap((b) => { const r = b.getBoundingClientRect(); return [r.left + 5, r.right - 5].map((x) => ({ x, y: r.y + r.height / 2 })); })
           .find((p) => p.y > 0 && p.y < innerHeight && document.elementFromPoint(p.x, p.y).matches(cover)), cover);
-        const t = Date.now(); if (at) await press(at);
+        const first = at && await press(at);
         const shut = await until((c) => !document.querySelector(c), 5000, cover);
         const under = at && await page.evaluate((p) => { const b = document.elementFromPoint(p.x, p.y).closest('.task-outcome'); return b && b.dataset.outcome; }, at);
-        await sleep(Math.max(0, 220 - (Date.now() - t))); if (at) await press(at);
-        const ms = Date.now() - t; await sleep(1000);
+        if (at) await press(at, first + 220);
+        await sleep(1000);
         const left = await open();
-        check(shut && under && left === 8, `${how}: the shade of ${what} pressed twice (${ms} ms) decides nothing on the card under it (${under}): ${left} of 8 open`);
+        check(shut && under && left === 8, `${how}: the shade of ${what} pressed twice decides nothing on the card under it (${under}): ${left} of 8 open`);
       }
       // a press whose own handler lets it go no further (a menu's, a map chip's) counts too
       await rested(page);
       await page.evaluate(() => { const b = document.createElement('button'); b.onclick = (e) => e.stopPropagation(); document.body.append(b); b.click(); b.remove(); document.querySelector('.task-outcome').click(); });
       await sleep(1000);
       check(await open() === 8, how + ': nor does a press right after one that is not passed on');
-      // card after card, one press every 0.6 s (a card that left later than 0.5 s after its press gives the next one its rest first)
+      // card after card, a press every 0.6 s (later where the card before took longer to leave: the gap says so)
       await page.evaluate(() => scrollTo(0, 0)); await rested(page);
       const top = () => page.evaluate(() => { const c = document.querySelector('.task-card'), r = c.querySelector('.task-outcome[data-outcome="approve"]').getBoundingClientRect(); return { id: c.dataset.id, x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
-      const paced = [];
-      for (let last = 0, slow = false; paced.length < 8;) {
-        if (slow) await rested(page);
-        const q = await top(); await sleep(Math.max(0, 600 - (Date.now() - last)));
-        const t = Date.now(), gap = last && t - last; last = t; await press(q);
-        const left = await until((s) => !document.querySelector(s), 3000, `.task-card[data-id="${q.id}"]`), ms = Date.now() - t;
-        paced.push([gap, left ? ms : 'lost']); slow = ms > 450;
-        if (!left) break;
+      const gaps = [];
+      for (let at, i = 0; i < 8; i++) {
+        const q = await top(), was = at; at = await press(q, was && Math.max(was + 600, await page.evaluate(() => performance.now())));
+        const left = await until((s) => !document.querySelector(s), 3000, `.task-card[data-id="${q.id}"]`);
+        gaps.push(left ? Math.round(at - (was || at)) : 'lost'); if (!left) break;
       }
-      check(paced.length === 8 && await open() === 0, `${how}: eight cards, one press every 0.6 s: none is lost [gap, left after ms] ${JSON.stringify(paced)}`);
+      check(await open() === 0, `${how}: eight cards, a press every 0.6 s: none is lost; gaps ${gaps.join(', ')} ms`);
+
+      // a decision that comes by itself 430 ms after a press, late in its rest, has one of its own
+      for (const [i, id] of ['L', 'K'].entries()) await post(crm, id + n, { title: 'Поздняя ' + id, deadline: at + 1000 * (i + 1) });
+      await page.evaluate(() => loretile.conversations.refresh_tasks_BANG_()); await page.waitForSelector(card('K'));
+      for (const after of [100, -60]) {   // −60: on a page that hung, a press meant for what stood there
+        if (!await page.$(card('L'))) break;
+        await page.evaluate((sel, wait) => {
+          const { deref, reset_BANG_ } = cljs.core, tasks = loretile.conversations.tasks, all = deref(tasks), ask = window.fetch;
+          window.fetch = (u, o) => (/api\/tasks$/.test(u) && !/:op "decide"/.test(o.body) ? new Promise(() => {}) : ask(u, o));   // the list asked by itself brings it no sooner
+          reset_BANG_(tasks, null);
+          window.came = new Promise((ok) => window.addEventListener('pointerdown', (e) => setTimeout(() => {
+            new MutationObserver((_, o) => { if (document.querySelector(sel)) { o.disconnect(); ok(performance.now()); } }).observe(document.body, { childList: true, subtree: true });
+            reset_BANG_(tasks, all);
+          }, e.timeStamp + wait - performance.now()), { once: true, capture: true })).finally(() => { window.fetch = ask; });
+        }, card('L'), after > 0 ? 430 : 700);
+        await page.waitForFunction((s) => !document.querySelector(s), {}, card('L')); await rested(page);
+        const before = await press(await spot('.conv-page h2')), came = await page.evaluate(() => window.came);
+        await press(await spot(out('L', 'approve')), came + after); await sleep(1000);
+        check(await status('L' + n) === 'open', `${how}: a card that came ${Math.round(came - before)} ms after a press, pressed ${after > 0 ? after + ' ms after' : -after + ' ms before'} it came, is not decided: ${await status('L' + n)}`);
+      }
+      // Enter twice in the palette, the focus back on a decision: the second is not for it
+      await rested(page); await page.focus(out('K', 'approve'));
+      await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control');
+      await page.waitForSelector('.cmd-input'); await page.keyboard.type('Обсужд'); await until(() => /Обсужд/.test((document.querySelector('.cmd-list li') || {}).textContent || ''), 5000);
+      const enter = await pressAt(page, 'Enter');
+      const back = await until((s) => !document.querySelector('.cmd-input') && document.activeElement === document.querySelector(s), 5000, out('K', 'approve'));
+      await pressAt(page, 'Enter', { at: enter + 220 }); await sleep(1000);
+      check(back && await status('K' + n) === 'open', `${how}: Enter pressed twice in the palette, the focus back on «Approve» (${back}): not decided: ${await status('K' + n)}`);
+      if (await page.$(card('K'))) await page.keyboard.press('Enter');
+      await until((s) => !document.querySelector(s), 5000, card('K'));
+      check(await status('K' + n) === 'decided', `${how}: a moment later an Enter decides it: ${await status('K' + n)}`);
+      if (await page.$(card('L'))) { await live(page, out('L', 'approve')); await until((s) => !document.querySelector(s), 5000, card('L')); }
     }
 
     // excluded: not hers — its decide refused

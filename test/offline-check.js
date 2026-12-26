@@ -177,6 +177,28 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
     const s2 = await stored();
     check(!s2.includes('"replicas" "много"'), 'and it never reached the rows: ' + JSON.stringify(s2));
 
+    // --- a proxy answers 404 while the server is replaced: no answer, not «no graph» (2026-12-26) ---
+    await page.evaluate(() => { window.__f = window.fetch;
+      window.fetch = (u, o) => (/api\/graph\//.test(u) ? Promise.resolve(new Response('404 page not found\n', { status: 404 })) : /api\/graphs$/.test(u) ? Promise.resolve(new Response('', { status: 200 })) : window.__f(u, o)); });
+    await type(8); await sleep(1500);
+    const isHere = () => page.evaluate((g) => cljs.core.deref(loretile.store.current) === g && cljs.core.clj__GT_js(cljs.core.deref(loretile.store.graphs)).some((x) => x.id === g), DATA);
+    check(await isHere() && await mark() && await value() === '8' && /Нет связи/.test(await banner()), `a proxy's 404 to an edit: the graph stays, the edit held: ${await banner()}`);
+    await page.evaluate((g) => loretile.sync.sync_BANG_(g), DATA); await sleep(1000);
+    check(await isHere() && await mark(), '… its 404 to a pull, an empty list of graphs: the same');
+    await page.evaluate(() => { window.fetch = window.__f; });
+    if (await page.$('.error button.retry')) await page.click('.error button.retry');
+    check(await waitFor(async () => (await stored()).includes('"replicas" 8'), 10000), 'the server back: «Повторить» saves it');
+    await sleep(500);
+    // a 200 that is no answer of the server's: nothing is stored by it
+    for (const [n, body] of [[21, ''], [22, '{}']]) {
+      await page.evaluate((body) => { window.__f = window.fetch; window.fetch = (u, o) => (/api\/graph\/(append|events)$/.test(u) ? Promise.resolve(new Response(body, { status: 200 })) : window.__f(u, o)); }, body);
+      await type(n); await sleep(1000); await page.evaluate((g) => loretile.sync.sync_BANG_(g), DATA); await sleep(600);
+      check(await isHere() && await mark() && await value() === String(n) && /Нет связи/.test(await banner()), `200 with «${body}» to an edit and to a pull: no answer, the edit held (${await value()}, ${await banner()})`);
+      await page.evaluate(() => { window.fetch = window.__f; });
+      if (await page.$('.error button.retry')) await page.click('.error button.retry');
+      check(await waitFor(async () => (await stored()).includes(`"replicas" ${n}`), 10000), '… saved by «Повторить»'); await sleep(500);
+    }
+
     // --- the banner: closed, it stays closed until something changes; Retry says what came of it ---
     const kept = () => page.evaluate(() => localStorage.getItem('loretile-unsaved') || '');
     const marks = () => page.$$eval('.node-props .unsaved-mark', (ms) => ms.length);

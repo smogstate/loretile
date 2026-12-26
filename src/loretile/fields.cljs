@@ -1430,7 +1430,7 @@
          :else [add-row cx v path])])
 
 ;; the last value refused per [node property] (`json-tree`'s :under shows its problems):
-;; outside the component — a refusal remounts the popup (store/taken-back) and the
+;; outside the component — a refusal remounts these inputs (store/taken-back) and the
 ;; words must outlive that; {:v refused :over the value stored then} — shown only while
 ;; that value is still the stored one (a write by any path — the raw text, another
 ;; tab — makes them stale), cleared when a write goes through (decl-tree's key choice too)

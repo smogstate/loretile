@@ -1,6 +1,8 @@
 // M0.2 end-to-end check of the manual editor: boot → create two concepts →
 // link them (requires) → cycle attempt is rejected → open popup (deep link) →
-// add 1 LO + 3 items → concept flips to «готова к публикации» → screenshots
+// add 1 LO + 3 items (their forms close on the server's yes: with no connection,
+// or an answer lost after storing, they stand as typed, pressed again they add no
+// second copy; the pencil's takes one press and no typing till it is answered) → concept flips to «готова к публикации» → screenshots
 // at 1280 and 390 (review-new-UI rule).
 // Usage: node test/editor-check.js (it starts the server: test/lib/app.js)
 
@@ -105,9 +107,38 @@ const check = (ok, name) => {
   await page.click('.panel .addbtn');
   await sleep(150);
   await page.type('.panel .form textarea', 'WHERE отбирает строки до группировки…');
-  await page.click('.panel .form button.primary');
-  await sleep(150);
+  // no connection (`stored`: the server stored it, its answer was lost): nothing is «added», the form stands
+  // as typed, the focus back in its field; the same press once it is back stores it — once
+  const sendForm = async (typed, what, added, stored) => {
+    const form = () => page.evaluate(() => { const f = [...document.querySelectorAll('.panel .form')].pop(); return { values: f ? [...f.querySelectorAll('input, textarea')].map((e) => e.value).join('|') : null, focus: document.activeElement === window.__at, said: document.body.innerText }; });
+    const send = async () => { const b = (await page.$$('.panel .form button.primary')).pop(); if (b) await b.click(); };
+    await page.evaluate((stored) => { window.__at = document.activeElement; window.__f = window.fetch; const lost = () => Promise.reject(new TypeError('offline'));
+      window.fetch = (u, o) => (String(u).includes('graph/append') ? (stored ? window.__f(u, o).then(lost) : lost()) : window.__f(u, o)); }, stored);
+    await send(); await sleep(700);
+    const f = await form();
+    check(typed.every((t) => (f.values || '').includes(t)) && /Нет связи/.test(f.said) && !f.said.includes(added), `${what}, ${stored ? 'the answer lost' : 'no connection'}: the form stands with its words (${f.values})`);
+    check(f.focus, '… the focus back in the field it was in');
+    await page.evaluate(() => { window.fetch = window.__f; });
+    await send(); await page.waitForFunction(() => !document.querySelector('.panel .form'), { timeout: 10000, polling: 50 }).catch(() => {});
+    check(!(await page.$('.panel .form')), '… back: stored, and it closes');
+  };
+  await sendForm(['WHERE отбирает строки'], 'a material', 'Материал добавлен');
   check((await page.$$('.panel .lo')).length === 1, 'learning object added');
+
+  // -- the pencil's edit on a slow server: pressed twice, typed on — ONE edit, nothing typed after the press; seen as locked only as «Сохраняется…» comes
+  {
+    await page.click('.panel .lo .pt-edit'); await page.waitForSelector('.panel .form.edit textarea'); await page.type('.panel .form.edit textarea', 'Правка. ');
+    await page.evaluate(() => { window.__f = window.fetch; window.fetch = async (u, o) => { if (String(u).includes('graph/append')) await new Promise((r) => setTimeout(r, 1500)); return window.__f(u, o); }; });
+    const look = () => page.evaluate(() => { const f = document.querySelector('.panel .form.edit'); return f && [getComputedStyle(f).opacity, !!document.querySelector('.saving-sign'), f.querySelector('textarea').value.includes('ПОЗЖЕ')].join(); });
+    const save = await (await page.$('.panel .form.edit button.primary')).boundingBox();
+    await page.mouse.click(save.x + save.width / 2, save.y + save.height / 2, { count: 2, delay: 40 });
+    await page.focus('.panel .form.edit textarea'); await page.keyboard.type('ПОЗЖЕ'); const soon = await look(); await sleep(1000); const later = await look();
+    await page.waitForFunction(() => !document.querySelector('.panel .form.edit'), { timeout: 10000, polling: 50 }).catch(() => {}); await sleep(1800);
+    await page.evaluate(() => { window.fetch = window.__f; });
+    const log = await page.evaluate(() => loretileLog()), n = log.split('Правка. ').length - 1;
+    check(soon === '1,false,false' && later === '0.5,true,false' && n === 1 && !log.includes('ПОЗЖЕ'),
+      `an edit on its way: the form takes no second press and no typing (${soon} → ${later}, stored ${n})`);
+  }
 
   // -- add 3 single-choice items (collapsed form each time)
   for (let i = 1; i <= 3; i++) {
@@ -126,8 +157,8 @@ const check = (ok, name) => {
     const radios = await itemForm.$$('.opt-right');
     await radios[i === 1 ? 1 : 0].click(); await sleep(100);
     if (i === 1) check(!(await itemForm.$('.opt-hint')), 'marked: the hint goes and it can be saved');
-    await (await itemForm.$('button.primary')).click();
-    await sleep(120);
+    if (i === 1) await sendForm(['Вопрос про WHERE №1', 'вариант А', 'вариант Б'], 'a question', 'Вопрос добавлен', true);
+    else { await (await itemForm.$('button.primary')).click(); await page.waitForFunction(() => !document.querySelector('.panel .form'), { timeout: 10000, polling: 50 }); }
   }
   check((await page.$$('.panel .item')).length === 3, 'three items added');
   const first = await page.evaluate(async () => (await loretileLog()).split('{:ev/id').find((e) => e.includes('Вопрос про WHERE №1')) || '');

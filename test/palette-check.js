@@ -19,7 +19,14 @@ const ONT = 'urn:test:pal:services', DATA = 'urn:test:pal:fleet';
   const app = await startApp({ config: ':api {:token "t"}' });
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
-  await patch({ graph: ONT, id: 'o1', create: { title: 'Сервисы', ontology: 'ontology' }, nodes: [{ id: 'Service', title: 'Service' }] });
+  await patch({ graph: ONT, id: 'o1', create: { title: 'Сервисы', ontology: 'ontology' }, nodes: [{ id: 'Service', title: 'Service' },
+    // a type's declarations are no text of its own: found in words, never as code (2026-12-26)
+    { id: 'Rule', title: 'Порог решения', properties: { identity: 'threshold_id', record: true, wizard: [{ name: 'main', fields: ['threshold_id', 'tier'] }],
+      fields: { threshold_id: { value: 'text', required: true, description: 'Код порога. Его customer видит в письме.' },
+        tier: { value: 'text', enum: ['gold', 'silver'], labels: { gold: { ru: 'Золотой', en: 'Golden' } } },
+        place: { value: 'map', fields: { city: { value: 'text', description: 'Город' } } } } } },
+    { id: 'currency', type: 'value-type', title: 'Валюта', properties: { base: 'text', enum: ['EUR', 'USD'] } },
+    { id: 'Borrower', title: 'Заёмщик с длинным именем', properties: { Owner: 'Customer onboarding department, which answers for every borrower of the bank, its papers and its limits' } }] });
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
     nodes: [{ id: 'p1', type: 'Service', title: 'Платёжный шлюз' }, { id: 'a', type: 'Service', title: 'Альфа' }] })).stored, 'two graphs');
 
@@ -99,6 +106,52 @@ const ONT = 'urn:test:pal:services', DATA = 'urn:test:pal:fleet';
     check(await current() === ONT, 'Enter opens the graph: ' + await current());
     await sleep(300);
     check(!(await page.$('.cmd-scrim')), 'and closes the palette');
+
+    // (3b) an ontology's declarations in the palette: every row its name, a match in a field in words, never code
+    {
+      const found = async (q) => {
+        await open(); await page.type('.cmd-input', q); await sleep(300);
+        const rows = await page.$$eval('.cmd-list li', (ls) => ls.map((l) => {
+          const n = l.querySelector('.cmd-label'), h = l.querySelector('.muted'), li = l.getBoundingClientRect();
+          return { name: n.textContent, hint: h ? h.textContent.trim() : '', whole: n.clientWidth > 0 && n.scrollWidth <= n.clientWidth,
+            inside: !h || h.getBoundingClientRect().right <= li.right, cut: !!h && h.scrollWidth > h.clientWidth && getComputedStyle(h).textOverflow === 'ellipsis' };
+        }));
+        await page.keyboard.press('Escape'); await sleep(150);
+        return rows;
+      };
+      for (const width of [1280, 390]) {
+        await page.setViewport({ width, height: 900 }); await sleep(300);
+        const rs = await found('custo'), at = (n) => rs.find((r) => r.name === n) || {};
+        check(at('Порог решения').hint === 'Поле: Threshold id' && /^Owner: Customer onboarding/.test(at('Заёмщик с длинным именем').hint),
+          `${width} px: a match in a field's description is said in words, an ordinary property as it is: ` + JSON.stringify(rs));
+        check(rs.length === 2 && rs.every((r) => r.whole && r.inside) && at('Заёмщик с длинным именем').cut, `${width} px: each row shows its whole name, a long hint is cut with an ellipsis`);
+      }
+      await page.setViewport({ width: 1280, height: 900 }); await sleep(300);
+      const says = {};
+      for (const q of ['threshold_id', 'золотой', 'silver', 'город', 'eur', 'wizard', 'record', 'main', 'required', '"']) says[q] = (await found(q)).map((r) => `${r.name} — ${r.hint}`).join('; ');
+      check(says.threshold_id === 'Порог решения — Поле: Threshold id' && says['золотой'] === 'Порог решения — Поле: Tier' && says.silver === says['золотой']
+        && says['город'] === 'Порог решения — Поле: Город' && says.eur === 'Валюта — допустимые значения: EUR, USD',
+        'a field by its id, an allowed value by its label or itself, a nested field, a value type by its values: ' + JSON.stringify(says));
+      check(['wizard', 'record', 'main', 'required', '"'].every((q) => says[q] === ''), 'the other declarations are not found as code');
+      await page.click('.nav-filter'); await page.waitForSelector('.filter-key');
+      const keys = await page.$$eval('.filter-key option', (os) => os.map((o) => o.value));
+      check(keys.join() === 'Owner', 'nor does the map\'s filter offer them: ' + keys);
+      await page.click('.nav-filter'); await sleep(150);
+
+      // one filter for every graph: set on a data graph, it can be cleared on an ontology without properties of its own
+      const bare = 'urn:test:pal:bare';
+      await patch({ graph: bare, id: 'b1', create: { title: 'Голая', ontology: 'ontology' }, nodes: [{ id: 'Thing', title: 'Вещь', properties: { fields: { a: { value: 'text' } } } }] });
+      const toBare = () => page.evaluate((b) => { location.hash = '#/g/' + encodeURIComponent(b); }, bare).then(() => page.waitForFunction((b) => cljs.core.deref(loretile.store.current) === b, {}, bare)).then(() => sleep(600));
+      await toBare();
+      check(!(await page.$('.nav-filter')), 'an ontology without properties of its own has no filter button');
+      await page.evaluate(() => cljs.core.reset_BANG_(loretile.ui.prop_filter, cljs.core.PersistentArrayMap.fromArray([cljs.core.keyword('k'), 'path', cljs.core.keyword('v'), 'x'], true, false)));
+      await page.waitForSelector('.nav-filter'); await page.click('.nav-filter');
+      await page.waitForSelector('.filter-clear'); await page.click('.filter-clear'); await sleep(150);
+      check(!(await page.$('.nav-filter')) || !(await page.$('.filter-clear')), 'but while a filter is on it can be cleared there');
+      await page.evaluate((o) => { location.hash = '#/g/' + encodeURIComponent(o); }, ONT);
+      await page.waitForFunction((o) => cljs.core.deref(loretile.store.current) === o, {}, ONT); await sleep(400);
+    }
+
     // …and the mouse: back to Парк
     await enter('Открыть граф');
     const lis = await page.$$('.cmd-sub .cmd-list li');

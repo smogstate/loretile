@@ -516,6 +516,33 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   }
 
+  // beside «Сделать свой граф…», quieter (#12): the «new graph» form on the example's ontology — an EMPTY graph on it
+  {
+    const PROD = 'urn:loretile:demo:platform', MODEL = 'urn:loretile:demo:platform-model';
+    const ways = () => page.$$eval('.original-note button', (bs) => bs.map((b) => [b.textContent, b.classList.contains('primary')]));
+    await G.openSql(page, BASE);
+    const course = await ways();
+    await G.openSql(page, BASE, { gid: MODEL });
+    const onto = await ways();
+    check(course.length === 1 && onto.length === 0, `a course keeps its one button, an ontology none (${JSON.stringify([course, onto])})`);
+    await G.openSql(page, BASE, { gid: PROD });
+    const two = await ways(), was = await held(), log = await app.events(PROD);
+    check(JSON.stringify(two) === JSON.stringify([['Сделать свой граф…', true], ['Начать с пустого графа на этой онтологии…', false]]), `a data example offers both, the copy first (${JSON.stringify(two)})`);
+    await page.setViewport({ width: 390, height: 844 }); await sleep(300);
+    const boxes = await page.$$eval('.original-note button', (bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; }));
+    check(boxes.every((b) => b[0] >= 0 && b[1] <= 390) && boxes[1][2] >= boxes[0][3] + 4 && await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `at 390 px one under the other, whole (${JSON.stringify(boxes)})`);
+    await page.setViewport({ width: 1280, height: 900 }); await sleep(300);
+    await page.click('.original-note .empty-open'); await page.waitForSelector(`dialog .new-graph-form input.new-graph-kind[value="${MODEL}"]:checked`, { timeout: 10000 });
+    check(await page.evaluate(() => document.activeElement.matches('.new-graph-title') && document.activeElement.value === ''), 'the form asks for a name, the ontology chosen');
+    await page.keyboard.type('Наша платформа'); await page.click('dialog .new-graph-create');
+    await page.waitForFunction(() => cljs.core.deref(loretile.store.current).endsWith(':nasha-platforma') && !loretile.store.loading_QMARK_(), { timeout: 15000 }).catch(() => {}); await sleep(1000);
+    const gid = await page.evaluate(() => cljs.core.deref(loretile.store.current)), mine = await app.events(gid);
+    check(/:nasha-platforma$/.test(gid) && await nodes() === 0 && !/:node-set/.test(mine) && mine.includes(`:ontology "${MODEL}"`) && await page.$('.app.read-only') === null && await page.$('.rail .nav-add') !== null,
+      `an ordinary data graph of one's own: empty, on that ontology, open to edits (${gid})`);
+    check(await held() === was + 1 && await app.events(PROD) === log, 'one graph more, the example unchanged');
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
+  }
+
   // security review 2026-10-03: a log from another device is untrusted, so
   // import validates every event; this calls store internals, only on a dev build
   if (await page.evaluate(() => typeof loretile !== 'undefined' && loretile.store && loretile.store.import_file_BANG_)) {

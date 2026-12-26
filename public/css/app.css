@@ -177,11 +177,26 @@ header h1 { font-size: 19px; margin: 0; letter-spacing: .4px; cursor: pointer; }
 .error .retry { font-size: 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 8px; padding: 4px 12px; margin-left: auto; margin-right: 6px; white-space: nowrap; color: #fff; text-decoration: none; }
 .error .retry + .retry { margin-left: 0; }
 @media (max-width: 700px) { .error:has(.start-again) { flex-wrap: wrap; row-gap: 6px; } .error:has(.start-again) .error-text { flex: 1 0 100%; } }
+/* what was lost (store/losses): a line per graph, long words cut — «Copy» has them whole */
+/* in sight on a scrolled page too: over what scrolls, under the header's menus and lists */
+.losses { align-items: flex-start; gap: 12px; position: sticky; top: 0; z-index: 25; }
+.losses .error-text { min-width: 0; max-width: 110ch; max-height: 40vh; overflow-y: auto; }
+.losses .loss + .loss { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.35); }
+.losses .loss-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.losses + .error { border-top: 1px solid rgba(255,255,255,.35); }
+/* on a phone the words have the width: × beside them, «Copy» under */
+@media (max-width: 700px) { .losses { display: grid; grid-template-columns: 1fr auto; } .losses .copy-words { grid-area: 2 / 1; justify-self: start; margin: 0 0 4px; min-height: 36px; } }
 .modal .form .error { border-radius: 8px; margin: 6px 0 10px; padding: 8px 12px; }
 /* an edit of a field that found no connection: kept as typed, said so (store/unsaved) */
 .unsaved-mark { grid-column: 1 / -1; justify-self: end; display: inline-flex; align-items: center; gap: 8px;
   font-size: 12px; color: var(--danger, #b3402e); margin-top: -3px; }
 .unsaved-mark button { font-size: 12px; padding: 1px 8px; border-radius: 6px; }
+/* the same where the graph may only be read now: apart from the graph's own values (ui/held-apart) */
+.held-apart { border: 1px dashed var(--danger, #b3402e); border-radius: 8px; padding: 8px 10px; margin: 4px 0 10px; display: grid; gap: 8px; }
+.held-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
+.held-name { color: var(--muted); }
+.held-value { overflow-wrap: anywhere; }
+.held-row .unsaved-mark { margin: 0 0 0 auto; }
 .error-raw summary { cursor: pointer; font-size: 13px; opacity: .85; }
 .error-raw pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 4px 0 0; max-height: 30vh; overflow: auto; }
 .hint { padding: 8px 18px; color: var(--muted); font-style: italic; font-size: 14px; }
@@ -346,6 +361,8 @@ label.check input { width: auto; margin: 0; }
 
 .form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .form .row { display: flex; gap: 8px; }
+/* its write is on its way (ui/send-form!): locked at once, seen as locked when «Saving…» comes (store/saving, 600 ms) */
+.form[inert] { opacity: .5; transition: opacity .1s .6s; }
 .form .row > * { flex: 1; }
 .addbtn { color: var(--muted); border-style: dashed; width: 100%; justify-content: center; }
 
@@ -823,8 +840,10 @@ label.pair { display: inline-flex; align-items: center; gap: 6px; white-space: n
 .learn .start-new { text-align: center; padding: 8px 22px; }
 .diag-exits { margin-top: 12px; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .diag-exits .stop-check { font-size: 14px; }
-.cmd-list li .cmd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cmd-list li .cmd-group, .cmd-list li .muted { flex-shrink: 0; }
+/* the name first: a long hint gives way (all but 4em of it) before the name loses a letter */
+.cmd-list li .cmd-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cmd-list li .muted { flex: 0 99999 auto; min-width: 4em; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+.cmd-list li .cmd-group { flex-shrink: 0; }
 .orbit-hit { fill: transparent; stroke: none; }
 .tracker-wrap { margin-left: auto; position: relative; }
 button.tracker { background: none; border: 0; padding: 4px 6px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -948,7 +967,7 @@ select.node-type { margin-bottom: 8px; }
    «Дублировать…»; the learner's assistant (.panel.guide) writes nothing to the graph and keeps its composer */
 /* … but an add-on's actions (E2) write nothing here: they post to the add-on, a viewer runs them too */
 /* … and conversations are no graph writes: whoever reads the graph talks there (access/op-roles "conversations") */
-.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open):not(.addon-actions *):not(.ptools *):not(.conversations *), .app.read-only .panel:not(.guide) :not(.panel-head) input:not(.addon-actions *):not(.conversations *),
+.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open):not(.addon-actions *):not(.ptools *):not(.conversations *):not(.held-apart *), .app.read-only .panel:not(.guide) :not(.panel-head) input:not(.addon-actions *):not(.conversations *),
 .app.read-only .panel:not(.guide) :not(.panel-head) select:not(.addon-actions *):not(.conversations *), .app.read-only .panel:not(.guide) :not(.panel-head) textarea:not(.addon-actions *):not(.conversations *),
 .app.read-only .panel:not(.guide) .pt-rm, .app.read-only .panel:not(.guide) .chip-x, .app.read-only .panel:not(.guide) .pt-edit { display: none; }
 /* an included declaration (wiki/Ontology-Includes.md § 2.6): read-only, only its include changes it */
@@ -961,6 +980,12 @@ select.node-type { margin-bottom: 8px; }
 .record-props { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; font-size: 13px; }
 .record-props dt { color: var(--muted); }
 .record-props dd { margin: 0; overflow-wrap: anywhere; }
+/* what every node of the type shares, under the node's own fields (#25): said, not filled in */
+.type-props p { margin: 0 0 8px; font-size: 13px; }
+.type-props dl { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--fg) 5%, transparent); font-size: 14px; }
+.type-props dt { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.type-props dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.type-props dd + dt { margin-top: 8px; }
 /* a personal field (E14): its value is in the server's vault */
 .field-personal { margin-left: 6px; font-size: 11px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--muted); color: var(--muted); }
 /* an add-on's problems (E13), beside the core's gaps */

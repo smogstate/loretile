@@ -452,6 +452,8 @@
        [:p.muted.conv-chg-editor-only (t (if (store/demo-original? gid) :ui/conv-demo-read-only :ui/conv-card-editor-only))]
        ;; «Apply anyway»: the same card made on the graph as its rows stand now — what it shows
        (and again (= gid @store/current) (:apply! @assistant))
+       ;; keyed: another button than the Accept it comes in place of (final/button's own rest)
+       ^{:key "again"}
        [:div.row
         [final/button :button.primary.conv-stale-apply {:disabled (contains? @deciding k)
                                            :on-click #(decide! gid c m (assoc card :base (store/seed-head gid)) "accepted")} (t :chat/stale-apply)]

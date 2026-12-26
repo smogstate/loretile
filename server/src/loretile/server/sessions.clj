@@ -1360,8 +1360,9 @@
     (x! "UPDATE runs SET tokens=tokens+? WHERE id=? AND token=?" (long (:tokens tr)) id token))
   (cond
     (:fail tr) (do (set-state! id token "failed" (:fail tr)) (log "session run" id "failed:" (:fail tr)))
-    (:cap tr) (do (set-state! id token "waiting" "daily-cap" (+ (now) cap-wait-ms))
-                  (x! "UPDATE runs SET day=COALESCE(day, ?) WHERE id=? AND token=?" (today) id token)
+    ;; its day first: «waiting» without one would go on tomorrow, unasked
+    (:cap tr) (do (x! "UPDATE runs SET day=COALESCE(day, ?) WHERE id=? AND token=?" (today) id token)
+                  (set-state! id token "waiting" "daily-cap" (+ (now) cap-wait-ms))
                   (log "session run" id "waits: the daily cap"))
     (>= (inc attempts) retries-max)
     (do (set-state! id token "failed" (str "retries|" cursor "|" (:retry tr)))

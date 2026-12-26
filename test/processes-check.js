@@ -381,7 +381,8 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.goto(live.base + '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch', { waitUntil: 'networkidle0' });
       await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 10000, start);
       await sleep(300);
-      // tapped twice, and a key on it: ONE case
+      // tapped twice, and a key on it: ONE case. What this holds is the start event's own guard (it runs: «Запускается…»),
+      // not the rest of final/button: the check passes without that one
       const starts = () => got.filter((g) => g.url === '/action' && /"start"/.test(g.body)).length, was = starts();
       await press(page, start); await sleep(200); await page.click(start);
       await page.$eval('.proc-process .proc-start', (g) => g.focus()); await page.keyboard.press('Enter');
@@ -391,7 +392,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, () => /Дело начато: Application of Ada/.test((document.querySelector('.notice') || {}).textContent || '')
         && (document.querySelector('.notice .notice-act') || {}).textContent === 'Открыть', 8000),
         '(b) the snackbar: «Дело начато: <its title> · Открыть»: ' + await page.$eval('.notice', (e) => e.textContent).catch(() => '(none)'));
-      check(starts() === was + 1, `(b) the start event pressed twice, then Enter on it: one case started: ${starts() - was}`);
+      check(starts() === was + 1, `(b) the start event pressed twice while it runs, then Enter on it: one case started: ${starts() - was}`);
       check(/\/process\/borrower-watch$/.test(await page.evaluate(() => location.hash)) && await page.$eval('.notice', (e) => e.getAttribute('role') === 'status'),
         '(b) still on the process page; the snackbar a live region');
       check(await page.$('.proc-process .addon-action-done') === null && await page.$eval('.notice', (e) => e.classList.contains('done')),

@@ -4,7 +4,8 @@
 //  its count, written as ONE change (on the server), Undo takes it back whole;
 //  each linked to a node found by search; a misfit (a relation the ontology
 //  does not allow there) is judged before it is asked: every node that would not
-//  fit listed with why, no question, nothing written.
+//  fit listed with why, no question, nothing written. «Change N» pressed twice
+//  on a phone asks, and writes nothing (loretile.final).
 //  COMPARE — «Compare» on a view of one query: since a week ago every node
 //  came in, each a link.
 //  WATCH — a saved view watched from the Views menu's «⋯»; a node that comes
@@ -13,7 +14,7 @@
 // Usage: node test/results-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> also saves screenshots there.
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, pressAt, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -81,11 +82,12 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await select('.act-panel .act-field', 'team');
     await page.waitForSelector('.act-panel .act-value');
     await page.type('.act-panel .act-value', 'omega');
+    await page.waitForSelector('.act-panel .act-apply');
     await page.click('.act-panel .act-apply');
     await page.waitForSelector('.act-panel .act-do');
     check(/Изменить 3 узла одним действием/.test(await text('.act-panel')), 'asked with its count first: ' + (await text('.act-panel')).slice(0, 120));
     await shot('act-confirm');
-    await page.click('.act-panel .act-do');
+    await live(page, '.act-panel .act-do');
     await page.waitForFunction(() => !document.querySelector('.act-panel'), { timeout: 15000 }).catch(() => {});
     const teams = await Promise.all(['a', 'b', 'c'].map(async (id) => ((await nodeOf(id)) || {}).properties));
     check(teams.every((p) => p && p["'team"] === 'omega'), 'written on the server, on every node: ' + JSON.stringify(teams));
@@ -93,6 +95,26 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await sleep(1500);
     const back = await Promise.all(['a', 'b', 'c'].map(async (id) => ((await nodeOf(id)) || {}).properties["'team"]));
     check(back.join() === 'alpha,alpha,beta', 'Undo takes it back whole: ' + back.join());
+
+    // pressed twice on a phone: the question comes under the finger, and the second press does not answer it
+    {
+      const phone = await browser.newPage();
+      await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+      await phone.goto(app.base, { waitUntil: 'networkidle0' }); await app.loaded(phone);
+      await phone.evaluate(() => window.loretileSceneStep('{:step "query" :text "MATCH (s:Service) RETURN s"}'));
+      const spot = (sel) => phone.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      await phone.waitForFunction(() => /3/.test((document.querySelector('.vb-act') || {}).textContent || ''), { timeout: 15000 });
+      await phone.evaluate(() => document.querySelector('.vb-act').click());
+      await phone.waitForSelector('.act-panel .act-field'); await phone.select('.act-panel .act-field', 'team');
+      await phone.waitForSelector('.act-panel .act-value'); await phone.type('.act-panel .act-value', 'twice');
+      await phone.waitForSelector('.act-panel .act-apply'); await sleep(500);
+      const at = await pressAt(phone, await spot('.act-panel .act-apply'));
+      await phone.waitForSelector('.act-panel .act-do', { timeout: 15000 }); await sleep(30);
+      await pressAt(phone, await spot('.act-panel .act-do'), { at: at + 220 }); await sleep(1500);
+      const now = await Promise.all(['a', 'b', 'c'].map(async (id) => ((await nodeOf(id)) || {}).properties["'team"]));
+      check(now.join() === 'alpha,alpha,beta' && await phone.$('.act-panel .act-do') !== null, 'on a phone «Change 3» pressed twice asks, and writes nothing: ' + now.join());
+      await phone.close();
+    }
 
     // ACT (2): each linked to a node found by search; a misfit refused whole
     await page.click('.vb-act');
@@ -115,7 +137,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await page.waitForSelector('.act-panel .act-apply');
     await page.click('.act-panel .act-apply');
     await page.waitForSelector('.act-panel .act-do');
-    await page.click('.act-panel .act-do');
+    await live(page, '.act-panel .act-do');
     await page.waitForFunction(() => !document.querySelector('.act-panel'), { timeout: 15000 }).catch(() => {});
     const reads = (await edgesOf('reads')).map((d) => d.from + '→' + d.to).sort();
     check(reads.join() === 'a→g,b→g,c→g', 'each linked by «reads» to the store found: ' + reads.join());

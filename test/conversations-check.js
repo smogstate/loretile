@@ -19,7 +19,7 @@
 // read-only original takes a reply (no graph write) and stays off Open / All; signed in, a viewer of a graph replies.
 // Usage: node test/conversations-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp, live } = require('./lib/app');
+const { startApp, pressAt, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -388,8 +388,9 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     check((await conversation(onStale.id)).messages.filter((m) => /^Принято: /.test(m.text)).length === 2, 'two notes in the conversation, one per card');
     await hide(false);
 
-    // (16b) pressed twice on a phone, 220 ms apart: one proposed change decided, not the next too, nor the
-    // conversation resolved by what comes to the button's place (loretile.final)
+    // (16b) pressed twice on a phone, 200 ms apart: one proposed change decided, not the next too, nor the
+    // conversation resolved by what comes to the button's place (loretile.final). The second press goes to the
+    // next change's button once the first one's is gone and the page stands still: it does hit it
     {
       const twice = await conv({ op: 'start', target: { kind: 'node', id: 'a' }, text: 'Что ещё вызывает Альфа?', author: BORIS });
       const { messages } = await conv({ op: 'post', id: twice.id, text: 'Вот связи.', author: BORIS, ai: true,
@@ -399,17 +400,47 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
       await phone.goto(app.base, { waitUntil: 'networkidle0' }); await app.loaded(phone);
       await openIn(phone, 'a', twice.id);
       const chg = (k) => `.gpopup .conv.expanded[data-id="${twice.id}"] .conv-chg[data-card="${k}"]`;
-      const tap = async (sel, scroll) => { const p = await phone.$eval(sel, (e, on) => { if (on) e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, scroll); await phone.touchscreen.tap(p.x, p.y); };
+      const spot = (sel) => phone.$eval(sel, (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      const hit = (sel, p) => phone.$eval(sel, (e, p) => e.contains(document.elementFromPoint(p.x, p.y)), p);
       const states = async () => (await conversation(twice.id)).messages.find((m) => m.cards).cards.map((c) => c.status || 'open');
-      for (const [what, cls, from, want] of [['Accept', '.conv-chg-accept', 1, ['accepted', 'open', 'open', 'open']], ['Discard', '.conv-chg-discard', 2, ['accepted', 'discarded', 'open', 'open']]]) {
-        await phone.waitForSelector(chg('k' + from) + ' ' + cls); await sleep(1500);
-        const t = Date.now(); await tap(chg('k' + from) + ' ' + cls, true);
-        await sleep(Math.max(0, 220 - (Date.now() - t)));
-        await tap(chg('k' + (from + 1)) + ' ' + cls); const ms = Date.now() - t; await sleep(1500);
-        check(JSON.stringify(await states()) === JSON.stringify(want), `phone: «${what}» pressed twice (${ms} ms) decides one change: ${await states()}`);
+      for (const [what, cls, from, want] of [['Accept', '.conv-chg-accept', 1, ['accepted', 'open', 'open', 'open']], ['Discard', '.conv-chg-discard', 3, ['accepted', 'open', 'discarded', 'open']]]) {
+        const one = chg('k' + from) + ' ' + cls, two = chg('k' + (from + 1)) + ' ' + cls;
+        await phone.waitForSelector(one); await sleep(1500);
+        const at = await pressAt(phone, await spot(one));
+        await phone.waitForFunction((s) => !document.querySelector(s), { timeout: 10000 }, one); await sleep(300);
+        const p = await spot(two), aimed = await hit(two, p);
+        await pressAt(phone, p, { at: at + 200 }); await sleep(1500);
+        check(aimed && JSON.stringify(await states()) === JSON.stringify(want), `phone: «${what}» pressed twice decides one change (the second press on the next one's: ${aimed}): ${await states()}`);
       }
       check(messages[1].cards.length === 4 && (await conversation(twice.id)).status === 'open', 'and the conversation is still open');
       await phone.close();
+    }
+
+    // (16c) a name of the «@» list pressed twice by a mouse, held 70 ms as a hand does: it is mentioned, and the
+    // proposed change that lay under the list stays undecided
+    {
+      const c = await conv({ op: 'start', target: { kind: 'node', id: 'b' }, text: 'Кого спросить?', author: BORIS });
+      for (const [id, name] of [['a-clara', 'Клара'], ['a-dora', 'Дора'], ['a-egor', 'Егор']]) await conv({ op: 'post', id: c.id, text: 'Не меня.', author: { id, name } });
+      await conv({ op: 'post', id: c.id, text: 'Вот связи.', author: BORIS, ai: true,
+        cards: ['a', 'b', 'c'].map((from, i) => ({ id: 'k' + (i + 1), kind: 'link', from, type: 'calls', to: 'b', why: 'сказано' })) });
+      const desk = await ivan.browserContext().newPage();
+      await desk.setViewport({ width: 1280, height: 900 });
+      await desk.goto(app.base, { waitUntil: 'networkidle0' }); await app.loaded(desk);
+      await openIn(desk, 'b', c.id);
+      const here = `.gpopup .conv.expanded[data-id="${c.id}"]`;
+      await desk.focus(here + ' .conv-text'); await desk.keyboard.type('@'); await desk.waitForSelector(here + ' .conv-mention'); await sleep(900);
+      const over = await desk.evaluate((s) => { const bs = [...document.querySelectorAll(s + ' .conv-chg button')].map((b) => b.getBoundingClientRect());
+        for (const li of document.querySelectorAll(s + ' .conv-mention')) { const l = li.getBoundingClientRect();
+          for (const b of bs) { const x = b.x + b.width / 2, y = Math.max(l.top, b.top) + 3; if (x > l.left && x < l.right && y < Math.min(l.bottom, b.bottom) - 2) return { x, y, name: li.querySelector('.cc-label').textContent }; } } }, here);
+      check(over, '(16c) a name of the list lies over a proposed change\'s button: ' + JSON.stringify(over));
+      if (over) {
+        const at = await pressAt(desk, over, { hold: 70 });
+        await desk.waitForFunction((s) => !document.querySelector(s + ' .conv-mention'), { timeout: 5000 }, here); await sleep(100);
+        await pressAt(desk, over, { at: at + 250, hold: 70 }); await sleep(1500);
+        const cards = (await conversation(c.id)).messages.find((m) => m.cards).cards.map((k) => k.status || 'open');
+        check(cards.join() === 'open,open,open' && (await desk.$eval(here + ' .conv-text', (e) => e.value)).startsWith(over.name), `(16c) «${over.name}» pressed twice, 250 ms apart: mentioned, every change still open: ${cards}`);
+      }
+      await desk.close(); await conv({ op: 'resolve', id: c.id, author: BORIS });
     }
 
     // (17) CONVERSATIONS UPDATE BY THEMSELVES: Иван's reply (Enter sends) shows in Вера's open

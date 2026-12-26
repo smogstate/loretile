@@ -23,15 +23,16 @@
 (defn options
   "The list: `rows` [{:label :hint? :desc?}], row `i` selected, `id` its
    element id (each row `<id>-<n>`, for the field's aria-activedescendant).
-   A press picks without taking the focus off the field — mouse and touch
-   (a tap's compatibility mousedown)."
+   A press picks without taking the focus off the field (its mousedown does
+   nothing), and on its CLICK: picked on the way down, the list was gone before
+   the click, and a second press fell on what lay under it (loretile.final)."
   [{:keys [id class label rows i pick! row-class]}]
   [:ul.cmd-list {:id id :class class :role "listbox" :aria-label label}
    (for [[n row] (map-indexed vector rows)]
      ^{:key (str n (:label row))}
      [:li {:id (str id "-" n) :role "option" :aria-selected (= n i)
            :class [(when (= n i) "sel") row-class]
-           :on-mouse-down (fn [^js e] (.preventDefault e) (pick! row))}
+           :on-mouse-down #(.preventDefault ^js %) :on-click #(pick! row)}
       [:span.cc-label (:label row)]
       (when (:hint row) [:span.cc-hint (:hint row)])
       (when (seq (:desc row)) [:span.muted.cc-desc (:desc row)])])])

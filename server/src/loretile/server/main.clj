@@ -47,7 +47,7 @@
                                 loretile.server.scenes): a window's rows of its topics + \"scene\" {ids steps hidden}
      POST /api/graph/scene      {:graph :recipe [steps]} → the scene the steps make, in order
      POST /api/graph/views      {:graph :owner?} → saved views: every pinned one and the owner's
-     POST /api/graph/filters    {:graph} → the saved filters of the graph's ontology (each :problems when it no longer fits)
+     POST /api/graph/filters    {:graph} → the saved filters of the graph's ontology the asker has (access/filter-right; each :problems when it no longer fits)
      POST /api/graph/filter-check {:graph :text} → {ok} or {problems}: a filter's text against the ontology
      POST /api/graph/filter-save {:graph :filter {id? title text owner?}} → the filter; 400 with :problems when the ontology does not answer it
      POST /api/graph/filter-delete {:graph :id}
@@ -837,7 +837,7 @@
         n (fn [k] (let [v (get b k)] (cond (integer? v) v (string? v) (parse-long v))))
         ;; who asks: the person, else the named client of a client graph op
         who (or *person* (when *client* {:client *client*}))
-        may-change #(access/may-change-filter? who %)
+        filter-right #(access/filter-right who %)
         ;; why not, asked ONCE: the person's role on this graph (its grants, loretile.server.access:
         ;; none → 404, too low → 403), then their own roles (LORETILE_ROLES). A second ask can answer
         ;; otherwise — a request beside this one made the graph
@@ -961,11 +961,11 @@
                       (send-json! ex status (typing/json-str body)))
         "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))
         ;; saved filters: under the graph's ontology, verified against it before stored
-        "filters" (send-json! ex 200 (json/write-str (scenes/filters gid may-change) :escape-unicode false))
+        "filters" (send-json! ex 200 (json/write-str (scenes/filters gid filter-right) :escape-unicode false))
         "filter-check" (send-json! ex 200 (json/write-str (scenes/check-filter gid (:text b)) :escape-unicode false))
-        "filter-save" (let [[status body] (scenes/save-filter! gid (cond-> (:filter b) (and (map? (:filter b)) (:owner b)) (update :owner #(or % (:owner b)))) may-change)]
+        "filter-save" (let [[status body] (scenes/save-filter! gid (cond-> (:filter b) (and (map? (:filter b)) (:owner b)) (update :owner #(or % (:owner b)))) filter-right)]
                         (send-json! ex status (json/write-str body :escape-unicode false)))
-        "filter-delete" (let [[status body] (scenes/delete-filter! gid (:id b) may-change)] (send-json! ex status (json/write-str body)))
+        "filter-delete" (let [[status body] (scenes/delete-filter! gid (:id b) filter-right)] (send-json! ex status (json/write-str body)))
         ;; watches: a person told in a conversation when a view's or a question's nodes change
         ;; a view's COMPLETE result (an action on it), and a change judged without writing it
         "result" (let [[r problems] (scenes/checked (:recipe b))]
@@ -1009,9 +1009,11 @@
         "wizard" (send-edn! ex 200 (scenes/wizard-hidden gid (some-> (:type b) str not-empty) (:values b)))
         ;; personal values (E14): read for a viewer, found by an exact value, erased
         "vault" (let [[status body] (graphs/vault-api gid b *person*)] (send-json! ex status (json/write-str body :escape-unicode false)))
-        ;; a data graph as the server's ontology sync leaves it: the syncs queued so far run, its refusal
-        "synced" (do (graphs/sync-settled! 15000)
-                     (send-edn! ex 200 {:graph gid :refused (graphs/sync-refusal gid)}))
+        ;; a data graph as the server's ontology sync leaves it: the syncs queued so far run — a copy that
+        ;; is behind queues its own —, its refusal, or that a copy cut off from its ontology is given no newer one
+        "synced" (do (graphs/catch-up! gid)
+                     (graphs/sync-settled! 15000)
+                     (send-edn! ex 200 {:graph gid :refused (if (graphs/cut-off? gid) {:error :cut-off} (graphs/sync-refusal gid))}))
         "version" (if-let [v (versions/version (if (:urn b) {:urn (str (:urn b))} {:graph gid :version (:version b)}))]
                     (send-json! ex 200 (json/write-str v :escape-unicode false))
                     (send-text! ex 404 "no such version"))

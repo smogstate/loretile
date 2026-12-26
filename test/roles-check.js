@@ -81,7 +81,7 @@ const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest(
     check((await post(viewer, 'append', `{:graph "${gid}" :events ${ev}}`))[0] === 403, 'their edit is refused (403)');
     check((await post(viewer, 'delete', `{:graph "${gid}"}`))[0] === 403, 'and their delete (403)');
 
-    // a saved filter is everyone's on its ontology: its author changes it, the others only apply it
+    // a saved filter is there for its author and for who may open its graph: its author changes it, the others only apply it
     const saved = await post(owner, 'filter-save', `{:graph "${gid}" :filter {:title "Мой фильтр" :text "type = Concept"}}`);
     check(saved[0] === 200, `the owner saves a filter (${saved.join(' ').slice(0, 120)})`);
     const acts = async (pg) => {
@@ -92,7 +92,7 @@ const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest(
     };
     const its = await acts(owner), seen = await acts(viewer);
     check(its && its.apply && its.edit && its.delete, `its author: apply, edit, delete (${JSON.stringify(its)})`);
-    check(seen && seen.apply && !seen.edit && !seen.delete, `anyone else: applied, no edit or delete offered (${JSON.stringify(seen)})`);
+    check(seen && seen.apply && !seen.edit && !seen.delete, `anyone else who may open the graph: applied, no edit or delete offered (${JSON.stringify(seen)})`);
 
     // an ontology of one's own and a data graph on it, made at once: a graph names only an ontology its
     // writer may view, so the data graph is sent once the server holds the ontology (held back here)
@@ -123,6 +123,68 @@ const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest(
     check(ow.open && ow.links > 0 && /Онтология парка/.test(ow.title), `the owner: the ontology's page has the button and the links to it (${JSON.stringify(ow)})`);
     check(vw.types && !vw.open && vw.links === 0 && /Онтология парка/.test(vw.title) && /Онтология парка/.test(vw.tag), `who has no role on the ontology: its types and its name, no way in offered (${JSON.stringify(vw)})`);
     check((await post(viewer, 'rows', `{:graph "${onto}"}`))[0] === 404, '… and the server answers 404 for it');
+
+    // under an entry's fields, what its TYPE says of itself (#25): read out of the ontology by who may open it, copied nowhere
+    {
+      const F = 'urn:test:roles:fleet', P = 'urn:test:roles:pinned', me = idOf('owner@acme.com');
+      let n = 0;
+      const write = async (g, ops) => { const [s, x] = await post(owner, 'append', `{:graph "${g}" :events [{:ev/id "tp-${++n}" :ev/ns "${g}" :ev/actor "${me}" :ev/ts ${Date.now()} :ev/type :change :ops [${ops}]}]}`); if (s !== 200) console.log(s, x.slice(0, 300)); return s === 200; };
+      const says = (dep) => write(onto, `[:node-set "Truck" {:properties {"Чей парк" "${dep}"}}]`);
+      const settled = async () => { await post(owner, 'synced', `{:graph "${F}"}`); await owner.evaluate(() => window.dispatchEvent(new Event('focus'))); await sleep(1000); };
+      const at = (g, id) => BASE + '#/g/' + encodeURIComponent(g) + '/c/' + id;
+      const shown = (pg) => pg.evaluate(() => { const s = document.querySelector('.type-props'), a = s && s.querySelector('a');
+        return { popup: !!document.querySelector('.panel .node-props'), text: s && [...s.querySelectorAll('h3, p, dt, dd')].map((e) => e.textContent), href: a && a.getAttribute('href') }; });
+      const entry = async (pg, g, id) => { await pg.goto(at(g, id), { waitUntil: 'networkidle0' }); await pg.waitForSelector('.panel .node-props', { timeout: 15000 }).catch(() => {}); await sleep(700); return shown(pg); };
+      const asks = { owner: 0, viewer: 0 }, hear = (who) => (r) => { if (/graph\/node$/.test(r.url())) asks[who]++; };
+      const oh = hear('owner'), vh = hear('viewer'); owner.on('request', oh); viewer.on('request', vh);
+
+      check(await write(onto, '[:node-set "Truck" {:properties {"Чей парк" "ZQX один" "На линии" true "copy" false "fields" {"vin" {"value" "text"}} "Карта" {"a" "ZQX карта"} "Пусто" ""}}]')
+        && await write(F, '[:node-set "t1" {:title "Первая" :kind :Truck :status :accepted}] [:node-set "t2" {:title "Вторая" :kind :Truck :status :accepted}]'), 'the type gets properties of its own, the data graph two entries');
+      await owner.reload({ waitUntil: 'networkidle0' }); await settled();
+      const one = await entry(owner, F, 't1');
+      check(JSON.stringify(one.text) === JSON.stringify(['Свойства типа «Машина»', 'Одни и те же у всех узлов этого типа. Изменить в онтологии', 'На линии', 'да', 'Чей парк', 'ZQX один']),
+        `an entry says what its type says of itself, no declaration and nothing that is no plain value (${JSON.stringify(one)})`);
+      const before = asks.owner, t0 = Date.now(), next = [];
+      for (const id of ['t2', 't1', 't2', 't1', 't2']) next.push(JSON.stringify((await entry(owner, F, id)).text));
+      // an ontology with a problem gives no new copy: what it says now is asked for again, once in ten seconds
+      const most = 2 + Math.floor((Date.now() - t0) / 10000);
+      check(before === 1 && asks.owner <= most && next.every((x) => x === JSON.stringify(one.text)), `the next entries of the type: the same, asked again at most every 10 s (${asks.owner} of at most ${most})`);
+      await says('ZQX два'); await settled();
+      const now = await entry(owner, F, 't1');
+      check(now.text && now.text.includes('ZQX два') && !now.text.includes('ZQX один'), `changed in the ontology: seen as an entry opens (${JSON.stringify(now.text)}, ${asks.owner} asks)`);
+      await owner.click('.type-props a');
+      check(await owner.waitForFunction((o) => cljs.core.deref(loretile.store.current) === o && /Машина/.test((document.querySelector('.panel-head h2') || {}).textContent), { timeout: 15000 }, onto).then(() => true, () => false),
+        'its link opens the type in the ontology');
+
+      // a graph PINNED to a published version: the properties are today's, not that version's
+      const [ps] = await post(owner, 'publish', `{:graph "${onto}" :version "1.0.0"}`), [cs, ct] = await post(owner, 'create-pinned', `{:graph "${P}" :ontology "${onto}:1.0.0" :title "Закреплённый"}`);
+      check(ps === 200 && cs === 200 && await write(P, '[:node-set "p1" {:title "Старая" :kind :Truck :status :accepted}]') && await says('ZQX три'), `a pinned graph, the ontology changed after it (${ps} ${cs} ${cs === 200 ? '' : ct.slice(0, 200)})`);
+      const pinned = await entry(owner, P, 'p1');
+      check(pinned.text && pinned.text.includes('ZQX три'), `… shows today's (${JSON.stringify(pinned.text)})`);
+
+      // a slow answer: the entry is there without it, and nothing moves under the pointer
+      await owner.goto('about:blank');
+      await owner.setRequestInterception(true);
+      const late = (r) => (/graph\/node$/.test(r.url()) ? setTimeout(() => r.continue(), 2500) : r.continue());
+      owner.on('request', late);
+      await owner.goto(at(F, 't1'), { waitUntil: 'domcontentloaded' }); await owner.waitForSelector('.panel .node-look', { timeout: 15000 });
+      const look = await (await owner.$('.panel .node-look')).boundingBox(), first = await shown(owner);
+      await owner.mouse.move(look.x + 20, look.y + 8); await sleep(4000);
+      const held = await shown(owner), still = await (await owner.$('.panel .node-look')).boundingBox();
+      await owner.mouse.move(200, 500); await sleep(400);
+      const come = await shown(owner);
+      owner.off('request', late); await owner.setRequestInterception(false);
+      check(first.popup && !first.text && !held.text && still.y === look.y && come.text && come.text.includes('ZQX три'), `a slow answer: the entry opens at once, the section waits for the pointer to leave (${JSON.stringify([first, held, still.y - look.y, come.text])})`);
+
+      // a role on the data graph alone: no section, no question asked, no word of it in anything they are given
+      const none = await entry(viewer, F, 't1'), asked = asks.viewer;
+      const given = (await Promise.all(['window', 'rows', 'events', 'structure', 'node'].map((op) => post(viewer, op, `{:graph "${F}" :id "t1"}`)))).map((r) => r.join(' ')).join('\n');
+      const page = await viewer.evaluate(() => document.documentElement.innerHTML + JSON.stringify({ ...localStorage }));
+      check(none.popup && !none.text && asked === 0 && !/ZQX/.test(page), `who has no role on the ontology: the entry, no section, nothing asked (${JSON.stringify(none)}, ${asked})`);
+      check(/t1/.test(given) && !/ZQX/.test(given) && (await post(viewer, 'node', `{:graph "${onto}" :id "Truck"}`))[0] === 404, '… not a word of it in the data graph, and the ontology\'s node is a 404');
+      check(!/ZQX/.test(await owner.evaluate(() => JSON.stringify({ ...localStorage }))), 'nor kept on the device of who may read it');
+      owner.off('request', oh); viewer.off('request', vh);
+    }
     await viewer.goto(BASE + '#/g/' + encodeURIComponent(onto), { waitUntil: 'networkidle0' }); await sleep(1200);
     check(/нет, или у вас нет к нему доступа|or you have no access to it/.test(await viewer.evaluate(() => document.body.innerText)), 'a link somebody sent says so: not here, or no access');
     // who had OPENED the ontology and loses the role on it (2026-12-26): the copy could not be forgotten — the
@@ -169,10 +231,118 @@ const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest(
     st = await stands();
     check(!st.here && /Не сохранено из введённого вами: memo: Грузовик/.test(st.banner), `gone with an edit held: what was typed is said (${JSON.stringify(st)})`);
 
+    // what was lost stays said until the person closes it
+    const closeIt = async () => { const x = await viewer.$('.losses button[aria-label="Закрыть"]'); if (x) await x.click(); await sleep(200); };
+    await closeIt();
     check(await openIt('editor') && await give(null), 'an editor of it again, the role taken back while they write');
     await viewer.evaluate(() => { loretileAppend('{:ev/type :change :ops [[:node-set "Truck" {:title "Тягач"}]]}'); }); await sleep(2500);
     st = await stands();
-    check(!st.here && !st.open && /Не сохранено из введённого вами: title: Тягач/.test(st.banner), `the edit on its way is refused: named in the one banner (${JSON.stringify(st)})`);
+    check(!st.here && !st.open && /Не сохранено из введённого вами: Название: Тягач/.test(st.banner), `the edit on its way is refused: named in the one banner (${JSON.stringify(st)})`);
+
+    // an editor made a viewer with an edit typed and not sent, and one more sent after it: the server refuses, it is no
+    // lost connection; the popup shows the graph's own value, what was typed apart, not saved — to copy or to give up
+    await closeIt();
+    check(await openIt('editor'), 'an editor of it once more');
+    await viewer.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(onto) + '/c/Truck'); await sleep(800);
+    const memo = (v) => viewer.evaluate((v) => loretileAppend(`{:ev/type :change :ops [[:node-set "Truck" {:properties {"memo" "${v}"}}]]}`), v);
+    check(!(await memo('свой')), 'the graph holds a value of its own');
+    check(await give('viewer'), 'made a viewer meanwhile');
+    const refused = await memo('Введённое'); await sleep(1500);
+    const popup = () => viewer.evaluate(() => { const vis = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetParent).map((e) => e.textContent);
+      return { banner: [...document.querySelectorAll('.error')].map((e) => e.textContent).join(' | '), readOnly: !!document.querySelector('.app.read-only'),
+        shown: vis('.node-props .record-props dd'), held: vis('.held-apart .held-value'), buttons: vis('.held-apart button') }; });
+    let pp = await popup();
+    check(/role-viewer/.test(refused || '') && pp.readOnly && /Граф «Онтология парка» вам теперь можно только читать/.test(pp.banner) && !/Нет связи/.test(pp.banner),
+      `refused, said in plain words, no «Нет связи» (${refused}, ${pp.banner})`);
+    check(pp.shown.includes('свой') && !pp.shown.includes('Введённое') && pp.held.join() === 'Введённое' && pp.buttons.join() === 'Скопировать,Не сохранять',
+      `the graph's own value shown, the typed one apart, not saved: ${JSON.stringify(pp)}`);
+    await viewer.reload({ waitUntil: 'networkidle0' }); await sleep(1500);
+    check((await popup()).held.join() === 'Введённое', 'after a reload too');
+    if (pp.buttons.length) await viewer.click('.held-apart .unsaved-discard'); await sleep(300);
+    pp = await popup();
+    check(pp.shown.includes('свой') && !pp.held.length && !/Введённое/.test(await viewer.evaluate(() => localStorage.getItem('loretile-unsaved') || '')), `given up: off the popup and the device (${JSON.stringify(pp)})`);
+    // the words of an edit no field holds are in the banner
+    await viewer.evaluate(() => loretileAppend('{:ev/type :change :ops [[:node-set "Truck" {:title "Фургон"}]]}')); await sleep(1000);
+    check(/Не сохранено из введённого вами: Название: Фургон/.test((await popup()).banner), `an edit no field holds: its words are in the banner (${(await popup()).banner})`);
+
+    // made a viewer with a form half typed, nothing sent: the form closes, its words are said
+    await closeIt();
+    check(await openIt('editor'), 'an editor, a form open');
+    await viewer.evaluate(() => loretile.sync.refresh_list_BANG_()); await sleep(500);
+    await viewer.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(onto) + '/c/Truck'); await sleep(800);
+    await viewer.click('.pt-edit'); await viewer.waitForSelector('.form.edit textarea'); await viewer.type('.form.edit textarea', 'Недописанное');
+    await give('viewer'); await viewer.evaluate(() => loretile.sync.refresh_list_BANG_()); await sleep(800);
+    const half = await viewer.evaluate(() => ({ form: !!(document.querySelector('.form.edit textarea') || {}).offsetParent, banner: [...document.querySelectorAll('.error')].map((e) => e.textContent).join(' | ') }));
+    check(!half.form && /теперь можно только читать.*Недописанное/.test(half.banner), `made a viewer while a form is half typed: its words are said (${JSON.stringify(half)})`);
+
+    // the LIST lowers the role, nothing sent since: the edits held are said, of the open graph and of another, once;
+    // the role back: only what is still not saved is said, and saved it is not
+    await closeIt();
+    const fl = 'urn:test:roles:fleet', giveBoth = async (role) => (await give(role)) && (await post(owner, 'grant', `{:graph "${fl}" :principal "${vid}" :role "${role}"}`))[0] === 200;
+    const list = async () => { await viewer.evaluate(() => loretile.sync.refresh_list_BANG_()); await sleep(600); };
+    const hold = (v) => viewer.evaluate(async (v) => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('graph/append') ? Promise.reject(new TypeError('offline')) : f(u, o));
+      const id = cljs.core.first(cljs.core.keys(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts')))); await loretileAppend(`{:ev/type :change :ops [[:node-set "${id}" {:properties {"memo" "${v}"}}]]}`); window.fetch = f; return id; }, v);
+    const losses = () => viewer.$$eval('.losses .loss', (x) => x.map((e) => e.textContent).sort());
+    check((await post(owner, 'append', `{:graph "${fl}" :events [{:ev/id "m1" :ev/ns "${fl}" :ev/actor "${idOf('owner@acme.com')}" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "m1" {:title "Первая" :kind :Truck :status :accepted}]]}]}`))[0] === 200
+      && await giveBoth('editor'), 'an editor of both graphs, a node in each');
+    await viewer.goto(fleetLink, { waitUntil: 'networkidle0' }); await viewer.reload({ waitUntil: 'networkidle0' }); await sleep(1000); await list(); await hold('слово парка');
+    await viewer.goto(ontoLink, { waitUntil: 'networkidle0' }); await sleep(800); const onIt = await hold('слово онтологии'); await list();
+    check(!(await viewer.$('.error')), 'edits held in both, the connection back: no banner');
+    check(await giveBoth('viewer'), 'a viewer of both now'); await list();
+    let ls = await losses();
+    check(ls.length === 2 && ls.every((l) => /теперь можно только читать/.test(l)) && /Онтология парка.*memo: слово онтологии/.test(ls[0] + ls[1]) && /memo: слово парка/.test(ls[0] + ls[1]), `the list lowers the role: both graphs' held words are said (${JSON.stringify(ls)})`);
+    await closeIt(); await list(); await viewer.evaluate((g) => loretile.sync.sync_BANG_(g), onto); await sleep(800);
+    check(!(await losses()).length && /слово онтологии.*слово парка|слово парка.*слово онтологии/s.test(await viewer.evaluate(() => localStorage.getItem('loretile-unsaved') || '')), 'closed: not said again by the next list or pull; the edits stay held');
+    check(await giveBoth('editor'), 'an editor of both'); await list(); check(await giveBoth('viewer'), '… and a viewer again'); await list();
+    check((await losses()).length === 2, 'the role taken once more is said once more');
+    check(await giveBoth('editor'), 'the role is back'); await list();
+    ls = await losses();
+    check(ls.length === 2 && !/можно только читать/.test(ls.join()) && /слово онтологии/.test(ls.join()) && /слово парка/.test(ls.join()), `the banner says what is not saved, no longer that they may only read (${JSON.stringify(ls)})`);
+    await viewer.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(onto) + '/c/' + onIt); await sleep(800);
+    const again = await viewer.$('.node-props .unsaved-mark button'); if (again) await again.click(); await sleep(1500);
+    ls = await losses();
+    check(!!again && ls.length === 1 && !/слово онтологии/.test(ls.join()), `«Повторить» in the field saves it: off the banner, the other graph's stays (${JSON.stringify(ls)})`);
+    await viewer.evaluate(() => localStorage.removeItem('loretile-unsaved'));
+
+    // an exam question sent as the role is lowered: it is not «added», its words are said
+    const onCourse = async (role) => (await post(owner, 'grant', `{:graph "${gid}" :principal "${vid}" :role "${role}"}`))[0] === 200;
+    await viewer.goto('about:blank'); check(await onCourse('editor'), 'an editor of the course graph');
+    await viewer.goto(BASE + '#/g/' + encodeURIComponent(gid), { waitUntil: 'networkidle0' }); await sleep(1200);
+    await viewer.evaluate(() => { location.hash = '#/c/' + encodeURIComponent(cljs.core.first(cljs.core.keys(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'))))); }); await viewer.waitForSelector('.panel .addbtn', { timeout: 10000 });
+    await viewer.evaluate(() => [...document.querySelectorAll('.panel .addbtn')].find((b) => /вопрос/i.test(b.textContent)).click()); await viewer.waitForSelector('.panel .form .opt-text');
+    await viewer.type('.panel .form input:not([type=radio])', 'Где собираемся по тревоге?'); { const o = await viewer.$$('.panel .form .opt-text'); await o[0].type('У ворот'); await o[1].type('В столовой'); } await viewer.click('.panel .form .opt-right');
+    await onCourse('viewer'); await viewer.click('.panel .form button.primary'); await sleep(1500);
+    const asked = await viewer.evaluate(() => ({ banner: [...document.querySelectorAll('.error')].map((e) => e.textContent).join(' | '), added: /Вопрос добавлен/.test(document.body.innerText) }));
+    check(!asked.added && /можно только читать.*Где собираемся по тревоге\?.*У ворот.*В столовой/.test(asked.banner), `a question sent as the role is lowered: not added, its words said (${JSON.stringify(asked)})`);
+
+    // the list lowers the role over the ontology page, two of its fields half typed: both are said, not the first alone
+    await viewer.goto('about:blank'); check(await openIt('editor'), 'an editor on the ontology page'); await list();
+    await viewer.evaluate(() => { location.hash = '#/ontology'; }); await viewer.waitForSelector('.owner-team');
+    await viewer.type('.owner-team', 'Гараж'); await viewer.type('.owner-contact', 'гараж@парк.рф'); await give('viewer'); await list();
+    ls = await losses();
+    check(/Гараж/.test(ls.join()) && /гараж@парк/.test(ls.join()), `every field of a form that goes is said (${JSON.stringify(ls)})`);
+    await closeIt();
+
+    // what WAS saved is not claimed: the ontology page's owner
+    await viewer.goto('about:blank'); check(await openIt('editor'), 'an editor on it again');
+    await viewer.evaluate(() => { location.hash = '#/ontology'; }); await viewer.waitForSelector('.owner-team'); await viewer.type('.owner-team', 'Команда парка'); await viewer.click('.owner-save'); await sleep(1200);
+    check((await post(owner, 'events', `{:graph "${onto}" :after 0}`))[1].includes('Команда парка'), 'the owner of the ontology typed and saved');
+    await give(null); await list(); st = await stands();
+    check(!st.here && !/Команда парка/.test(st.banner), `the graph gone: what was saved is not called unsaved (${JSON.stringify(st)})`);
+    check((await post(owner, 'grant', `{:graph "${fl}" :principal "${vid}" :role "viewer"}`))[0] === 200, 'a viewer of the data graph, as before');
+
+    // the add dialog open and filled in when the graph goes: it never submits into another graph, its words are said
+    await closeIt();
+    check(await openIt('editor'), 'an editor, for the last time');
+    await viewer.evaluate(() => loretile.sync.refresh_list_BANG_()); await sleep(500);
+    await viewer.evaluate(() => document.querySelector('.rail .nav-add').click()); await viewer.waitForSelector('.modal input');
+    await viewer.type('.modal input', 'Полуприцеп'); await give(null);
+    await viewer.evaluate(() => loretile.sync.refresh_list_BANG_()); await sleep(600);
+    if (await viewer.$('.modal button.primary')) { await viewer.click('.modal button.primary'); await sleep(1500); }
+    st = await stands();
+    check(!(await viewer.$('.modal')) && await viewer.evaluate(() => cljs.core.deref(loretile.store.current)) === null && st.hash === '#/graphs' && /Полуприцеп/.test(st.banner), `the graph gone under a filled dialog: the Graphs view, its words said (${JSON.stringify(st)})`);
+    const fleetLog = await post(owner, 'events', '{:graph "urn:test:roles:fleet" :after 0}');
+    check(fleetLog[0] === 200 && !/Полуприцеп/.test(fleetLog[1]), 'nothing of it in another graph');
 
     // what a render asks for and is refused is not asked again by the next render (30 a second, 2026-12-26)
     const asks = {};
@@ -201,10 +371,51 @@ const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest(
     const said = await owner.evaluate(() => (document.querySelector('.error, .notice-error, [role=alert]') || {}).textContent || document.body.innerText);
     check(!inHere && sent <= 2 && /urn:acme:elsewhere:model (нет на этом сервере|is not on this server)/.test(said), `a file whose ontology this server lacks: refused once, saying so (${inHere}, ${sent} requests, ${said.slice(0, 160)})`);
 
+    // a copy the viewer made of a graph whose ontology they may not open follows that ontology while they may
+    // open the graph it was copied from; after that its page says so, and nothing newer comes
+    const COPY = 'urn:test:roles:fleet-copy', MINE = 'urn:test:roles:mine';
+    check((await post(viewer, 'copy', `{:graph "urn:test:roles:fleet" :to "${COPY}" :title "Парк копия"}`))[0] === 200
+      && (await post(viewer, 'copy', `{:graph "${gid}" :to "${MINE}" :title "Мой граф"}`))[0] === 200, 'the viewer duplicates both graphs');
+    const grow = async (id, title) => {
+      const [s] = await post(owner, 'append', `{:graph "${onto}" :events [{:ev/id "grow-${id}" :ev/ns "${onto}" :ev/actor "${idOf('owner@acme.com')}" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "${id}" {:title "${title}" :status :accepted}]]}]}`);
+      await post(owner, 'synced', '{:graph "urn:test:roles:fleet"}');
+      return s === 200;
+    };
+    const copyPage = async (locale) => {
+      await viewer.evaluate((l) => localStorage.setItem('loretile-locale', l), locale);
+      await viewer.goto('about:blank'); await viewer.goto(BASE + '#/g/' + encodeURIComponent(COPY), { waitUntil: 'networkidle0' }); await sleep(1000);
+      await viewer.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1500);
+      return viewer.evaluate(() => ({ said: (document.querySelector('.bound-note .sync-refused') || {}).textContent || '', lead: (document.querySelector('.bound-note p.muted') || {}).textContent || '', text: document.body.innerText,
+        wide: document.documentElement.scrollWidth > innerWidth }));
+    };
+    check(await grow('Van', 'Фургон'), 'the ontology gets a type');
+    let cp = await copyPage('ru');
+    check(/Фургон/.test(cp.text) && !cp.said && cp.lead, `the copy has it, its page says nothing is wrong (${cp.said})`);
+    check((await post(owner, 'grant', `{:graph "urn:test:roles:fleet" :principal "${vid}" :role nil}`))[0] === 200 && await grow('Bus', 'Автобус'), 'the graph it was copied from closed to them, and another type');
+    for (const [l, words] of [['en', /^This copy no longer gets changes of its ontology, because none of its owners may read that ontology\.$/], ['de', /^Diese Kopie erhält keine Änderungen ihrer Ontologie mehr/], ['ru', /^Эта копия больше не получает изменений своей онтологии/]]) {
+      cp = await copyPage(l);
+      check(words.test(cp.said) && !cp.lead && /Фургон/.test(cp.text) && !/Автобус/.test(cp.text), `${l}: the copy stays as it was, and its page says why (${cp.said})`);
+      if (process.env.SHOTS) for (const w of [1280, 390]) { await viewer.setViewport({ width: w, height: 900 }); await sleep(500); await viewer.screenshot({ path: `${process.env.SHOTS}/cut-off-${l}-${w}.png` }); }
+      await viewer.setViewport({ width: 1280, height: 900 });
+    }
+    await viewer.click('.publish-release');
+    const refusal = await viewer.waitForSelector('.version-refusal', { timeout: 10000 }).then((e) => e.evaluate((x) => x.textContent)).catch(() => '');
+    check(/^Эта копия больше не получает изменений своей онтологии/.test(refusal), `its release is refused with that same reason, not «publish the ontology first» (${refusal})`);
+    check(await give('viewer'), 'a role on the ontology');
+    cp = await copyPage('ru');
+    check(!cp.said && /Автобус/.test(cp.text), `opened, the copy catches up, though nobody changed the ontology since (${cp.said})`);
+    check(await grow('Tram', 'Трамвай') && /Трамвай/.test((await copyPage('ru')).text), 'and has a third type by itself');
+    await give(null);
+
+    // the owner's filter on a graph of the viewer's own, the same ontology: there while they may open the owner's graph
+    const theirsToo = async () => (await post(viewer, 'filters', `{:graph "${MINE}"}`))[1].includes('Мой фильтр');
+    check(await theirsToo(), 'the filter saved on a graph they may open is listed on their own graph on that ontology');
+
     // access revoked: gone from their list, and this device forgets it
     check((await post(owner, 'grant', `{:graph "${gid}" :principal "${vid}" :role nil}`))[0] === 200, 'the owner revokes it');
     await viewer.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(1200);
     check(await row(viewer, 'Роли копия') === null, 'the viewer no longer lists it');
+    check(!(await theirsToo()) && (await post(viewer, 'filter-delete', `{:graph "${MINE}" :id "${JSON.parse(saved[1]).id}"}`))[0] === 404, 'nor its saved filter on their own graph; its id guessed is no filter');
     check(await viewer.evaluate((gid) => !cljs.core.clj__GT_js(cljs.core.deref(loretile.store.graphs)).some((g) => g.id === gid), gid), 'and this device forgot it (sync/prune!)');
 
     // the owner deletes it

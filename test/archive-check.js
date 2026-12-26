@@ -190,7 +190,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await fetch(BASE + 'api/graph/append', { method: 'POST', headers: { 'content-type': 'application/edn' },
       body: '{:graph "urn:test:sql" :after 0 :events [{:ev/id "late" :ev/ns "urn:test:sql" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "x"}]]}]}' })).status === 410,
       'any later write to it is refused: 410');
-    check(/graph-deleted/.test(await lastError(page)) && !/urn:test:sql/.test(await registry(page)), 'the page that sent it is told, and lets the graph go');
+    check(/удалили.*Правка в пути/.test(await page.$eval('.losses', (e) => e.textContent).catch(() => '')) && !/urn:test:sql/.test(await registry(page)), 'the page that sent it is told, with the words of the edit, and lets the graph go');
   } finally {
     await browser.close();
     await app.stop();

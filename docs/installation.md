@@ -208,7 +208,9 @@ for tickets:
 
 A person the directory does not know has no roles. When it fails
 (unreachable, an error, an answer it cannot read) the person keeps the groups
-of their last sign-in and the log names the reason — never the person.
+of their last sign-in and the log names the reason — never the person. A
+directory that does not answer at all is asked again after 30 seconds, so an
+outage holds nobody up for long.
 
 **Absence and stand-ins.** Signed in, a person marks themselves absent in
 Settings («Absence»: from, to, a stand-in picked by name — someone who has
@@ -282,10 +284,34 @@ client). A person has the highest their grants give them, and:
   graph in the same way. Who may read the ontology is given the version as
   published. The file you exported from a graph loads as a new graph while you
   can open a graph (not a pinned one) on that ontology here.
-- a saved filter belongs to its ontology and is listed on every graph on it: its
-  author changes or deletes it, and so does an editor of the ONTOLOGY graph (a
-  shipped ontology has none: an `admin`); an editor of some graph on it adds
-  filters of their own and applies the others.
+- the server gives a graph every change of its ontology, whoever owns the graph.
+  A DUPLICATE is given them only while one of its owners may read the ontology,
+  or may read the graph it was duplicated from while that one is given them
+  itself. An owner here is who a grant names: a person with the roles they have
+  now, a client the configuration still has, or a group — it, or anyone in it who
+  has signed in here. ONE owner who may read is enough: a co-owner, a group or
+  `admin` named in the duplicate's grants, keeps the changes coming for everyone
+  who may open it, those who lost their own access included. To stop them, take
+  that owner off the duplicate, or take their access away too. After that the
+  duplicate keeps the ontology as it was; its ontology page says so to everyone
+  who may open it, and no other door brings the newer one. It can be released
+  only while its copy of the ontology is a published version; otherwise «Publish
+  release» is refused with that same sentence. Once an owner may read the
+  ontology again (a role, a group, `admin`), everything missed comes when the
+  duplicate's ontology page is opened, or with the ontology's next change. Only a
+  duplicate made by `POST /api/graph/copy` («Duplicate…» uses it) counts, and
+  only one made since this version: an older one does not say what it was copied
+  from, and an exported file loaded as a new graph is no duplicate. Both go on
+  getting every change; to stop one, move it to another ontology or delete it.
+- a saved filter belongs to its ontology and is listed on every graph on it, for
+  its author and for whoever may open the graph it was saved on; for anyone else
+  there is none. That graph is the one its AUTHOR saved it on last: saved again
+  through another graph, it goes with them; changed by somebody else, it stays.
+  Its author changes or deletes it, and so does an editor of the ONTOLOGY graph
+  who has it (a shipped ontology has none: an `admin`). The filters that ship
+  with an ontology are everyone's. A filter saved before this version does not
+  say its graph: everyone with a graph on its ontology reads it, and its author's
+  name, until its author saves it again.
 
 A graph someone has no role on does not exist for them: it is absent from
 their list and every request about it answers 404, as for a graph that never

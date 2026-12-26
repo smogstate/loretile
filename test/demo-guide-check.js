@@ -136,7 +136,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
       const out = [];
       for (let k = 0; k < 100 && document.querySelector('.learn')?.dataset.stage === 'diagnostic'; k++) {
         const before = document.querySelectorAll('.qcard.done').length;
-        while (cljs.core.deref(loretile.final$.resting) !== null) await new Promise((r) => setTimeout(r, 10));   // an answer's button takes a press again
+        while (cljs.core.deref(loretile.final$.resting) !== null || document.querySelector('[aria-disabled="true"]')) await new Promise((r) => setTimeout(r, 10));   // an answer's button takes a press again
         const t0 = performance.now();
         document.querySelector(sel + ' .opt').click();
         while (document.querySelectorAll('.qcard.done').length === before && document.querySelector('.learn')?.dataset.stage === 'diagnostic')

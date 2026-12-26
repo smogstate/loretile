@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp, liveEval } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -97,7 +97,7 @@ const cardWith = (page, re, sel = '.card') => page.evaluateHandle((src, sel) => 
     // 1. two documents → the estimate → a run on the server
     await (await page.$('.composer input[type=file]')).uploadFile(A, B);
     await until(() => page.$('.run-estimate .run-go'), 10000);
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     const contras = await until(async () => { const n = await page.$$('.card-contra'); return n.length >= 2 && n; }, 40000);
     check(contras && contras.length === 3, `1. three contradictions: two documents, and documents against the graph (${contras ? contras.length : 0})`);
     const pile = await page.$$eval('.card', (cs) => cs.map((c) => c.textContent).join(' | '));

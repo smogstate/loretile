@@ -319,8 +319,14 @@
    :ui/scheme-blueprint {:ru "чертёж" :de "Blaupause" :en "blueprint"}
    :ui/scheme-warm {:ru "тёплая" :de "warm" :en "warm"}
    :ui/properties {:ru "Свойства" :de "Eigenschaften" :en "Properties"}
+   ;; what heads a typed node's values: its type's fields, never «properties» — those are the type's own facts
+   :ui/fields {:ru "Поля" :de "Felder" :en "Fields"}
    :ui/prop-key {:ru "свойство" :de "Eigenschaft" :en "property"}
    :ui/prop-value {:ru "значение" :de "Wert" :en "value"}
+   ;; under an entry's fields: what its type says of itself in the ontology (#25); the type's name is never inflected
+   :ui/type-props {:ru "Свойства типа «{type}»" :de "Eigenschaften des Typs „{type}“" :en "Properties of {type}"}
+   :ui/type-props-same {:ru "Одни и те же у всех узлов этого типа." :de "Für alle Knoten dieses Typs gleich." :en "The same for every node of this type."}
+   :ui/type-props-change {:ru "Изменить в онтологии" :de "In der Ontologie ändern" :en "Change in the ontology"}
    :ui/link-min {:ru "Сколько таких связей узел исходного типа должен иметь к узлам целевого (не меньше)" :de "Wie viele solche Verknüpfungen ein Knoten des Quelltyps zu Knoten des Zieltyps mindestens hat" :en "How many such links a node of the from type has to nodes of the to type, at least"}
    :ui/link-max {:ru "Сколько таких связей узел исходного типа может иметь к узлам целевого (не больше)" :de "Wie viele solche Verknüpfungen ein Knoten des Quelltyps zu Knoten des Zieltyps höchstens hat" :en "How many such links a node of the from type has to nodes of the to type, at most"}
    :ui/link-gaps {:ru "Не хватает связей" :de "Fehlende Verbindungen" :en "Missing links"}
@@ -518,7 +524,10 @@
    :ui/delete {:ru "Удалить" :de "Löschen" :en "Delete"}
    :ui/error-graph-deleted {:ru "Граф «{title}» удалили — его больше нет." :de "Der Graph «{title}» wurde gelöscht — es gibt ihn nicht mehr." :en "The graph «{title}» was deleted — it is gone."}
    :ui/error-graph-not-yours {:ru "Графа «{title}» нет, или у вас нет к нему доступа. Доступ даёт владелец графа." :de "Den Graphen «{title}» gibt es nicht, oder Sie haben keinen Zugriff darauf. Zugriff gibt, wem der Graph gehört." :en "There is no graph «{title}», or you have no access to it. Its owner gives access."}
-   :ui/error-lost-with-it {:ru "Не сохранено из введённого вами: {list}." :de "Von Ihren Eingaben nicht gespeichert: {list}." :en "Not saved of what you entered: {list}."}
+   :ui/error-lost-with-it {:ru "Не сохранено из введённого вами: {list}" :de "Von Ihren Eingaben nicht gespeichert: {list}" :en "Not saved of what you entered: {list}"}
+   :ui/error-role-viewer {:ru "Граф «{title}» вам теперь можно только читать: изменения не сохраняются. Право изменять его даёт владелец графа." :de "Den Graphen «{title}» dürfen Sie jetzt nur noch lesen: Änderungen werden nicht gespeichert. Das Recht, ihn zu ändern, gibt, wem der Graph gehört." :en "You can only read the graph «{title}» now: changes are not saved. Its owner gives the right to change it."}
+   :ui/copy-words {:ru "Скопировать" :de "Kopieren" :en "Copy"}
+   :ui/words-copied {:ru "Текст скопирован" :de "Text kopiert" :en "Text copied"}
    :ui/error-graph-id-taken {:ru "Адрес {id} уже занят другим графом — этот граф не создан. Создайте его заново с другим адресом." :de "Die Adresse {id} gehört schon einem anderen Graphen — dieser Graph wurde nicht angelegt. Legen Sie ihn mit einer anderen Adresse neu an." :en "{id} is already another graph's address — this graph was not created. Create it again with another address."}
    :ui/error-property-misfit {:ru "Не сохранено: узлов, не подходящих к своему типу, — {n}. Первый: {detail}" :de "Nicht gespeichert: {n} Knoten {n|passt|passen} nicht zu {n|seinem|ihrem} Typ. Der erste: {detail}" :en "Not stored: {n} {n|node does|nodes do} not fit {n|its|their} type. The first: {detail}"}
    :ui/error-identity-taken {:ru "«{type}» с полем «{field}» = {value} уже есть — «{node}». Значение уникального поля называет один узел." :de "„{type}“ mit „{field}“ = {value} gibt es schon — „{node}“. Der Wert eines eindeutigen Feldes benennt einen Knoten." :en "A “{type}” with “{field}” = {value} already exists — “{node}”. A unique field's value names one node."}
@@ -534,6 +543,7 @@
    :ui/new-ontology-prompt {:ru "Название онтологии:" :de "Name der Ontologie:" :en "Ontology name:"}
    :ui/bound-to {:ru "Онтология этого графа:" :de "Die Ontologie dieses Graphen:" :en "This graph's ontology:"}
    :ui/sync-refused-closed {:ru "Последнюю версию онтологии граф не принял: она не подходит к его данным. Перевести граф на неё может тот, у кого есть доступ и к онтологии." :de "Die neueste Version der Ontologie hat dieser Graph nicht übernommen: Sie passt nicht zu seinen Daten. Umstellen kann ihn, wer auch auf die Ontologie Zugriff hat." :en "This graph did not take the newest version of the ontology: it does not fit its data. Someone with access to the ontology as well can move the graph to it."}
+   :ui/sync-cut-off {:ru "Эта копия больше не получает изменений своей онтологии: ни у одного из владельцев копии нет доступа к этой онтологии." :de "Diese Kopie erhält keine Änderungen ihrer Ontologie mehr, weil keiner ihrer Besitzer diese Ontologie lesen darf." :en "This copy no longer gets changes of its ontology, because none of its owners may read that ontology."}
    :ui/sync-refused {:ru "Последнюю версию онтологии граф не принял — она сломала бы данные: {detail}" :de "Die neueste Version der Ontologie hat dieser Graph nicht übernommen — sie würde Daten brechen: {detail}" :en "This graph did not take the newest version of the ontology — it would break data: {detail}"}
    :ui/ontology-users {:ru "Графы на этой онтологии" :de "Graphen auf dieser Ontologie" :en "Graphs on this ontology"}
    ;; published versions (wiki/Ontology-Includes.md § 2.0)
@@ -1340,6 +1350,7 @@
    :ui/topic-lower {:ru "тема" :de "Thema" :en "topic"}
    :ui/type-lower {:ru "тип" :de "Typ" :en "type"}
    :ui/node-lower {:ru "узел" :de "Knoten" :en "node"}
+   :ui/field-named {:ru "Поле: {name}" :de "Feld: {name}" :en "Field: {name}"}
    :ui/palette-in-material {:ru "в материале темы" :de "im Material eines Themas" :en "in a topic's material"}
    :ui/palette-title-data {:ru "Найти узел или команду — ↑↓, Enter" :de "Knoten oder Befehl finden — ↑↓, Enter" :en "Find a node or command — ↑↓, Enter"}
    :ui/palette-title-onto {:ru "Найти тип, связь или команду — ↑↓, Enter" :de "Typ, Beziehung oder Befehl finden — ↑↓, Enter" :en "Find a type, relation or command — ↑↓, Enter"}
@@ -1928,6 +1939,8 @@
                            :en "This is a shared example: look around freely. To change it or make courses, make a graph of your own from it."}
    ;; the banner's button: «Дублировать…»'s naming form, said as what it gives
    :ui/make-own {:ru "Сделать свой граф…" :de "Eigenen Graphen anlegen…" :en "Make my own graph…"}
+   ;; beside it: the «new graph» form with the example's ontology chosen
+   :ui/start-on-ontology {:ru "Начать с пустого графа на этой онтологии…" :de "Leeren Graphen auf dieser Ontologie anlegen…" :en "Start with an empty graph on this ontology…"}
    ;; an ontology's two ways on (2026-12-24): EXTEND — a new ontology that includes this one's
    ;; published version; FORK — an independent copy (ru «Скопировать»: a plain word, where «форк»
    ;; is a developer's and «ответвить» would sound like Extend)
@@ -2025,7 +2038,7 @@
    :ui/query-count-example {:ru "MATCH (a) RETURN labels(a) AS тип, count(*) AS сколько" :de "MATCH (a) RETURN labels(a) AS typ, count(*) AS anzahl" :en "MATCH (a) RETURN labels(a) AS type, count(*) AS n"}
    :ui/fx-example {:ru "поле = \"значение\" — условие на узел; type = Тип — его тип;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:связь]->() } — есть такая связь." :de "feld = \"wert\" — eine Bedingung an den Knoten; type = Typ — sein Typ;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:beziehung]->() } — eine solche Verbindung besteht." :en "field = \"value\" — a condition on the node; type = Type — its type;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:relation]->() } — such a link exists."}
    :ui/fx-name-to-save {:ru "Чтобы сохранить фильтр, дайте ему название." :de "Um den Filter zu speichern, geben Sie ihm einen Namen." :en "Give the filter a name to save it."}
-   :ui/fx-shared {:ru "Сохранённый фильтр видят все, кто работает с этой онтологией." :de "Einen gespeicherten Filter sehen alle, die mit dieser Ontologie arbeiten." :en "Everyone who works with this ontology sees a saved filter."}
+   :ui/fx-shared {:ru "Сохранённый фильтр видят все, у кого есть доступ к графу, в котором он сохранён." :de "Einen gespeicherten Filter sehen alle, die auf den Graphen Zugriff haben, in dem er gespeichert wurde." :en "Everyone with access to the graph a filter was saved on sees it."}
    :ui/fx-delete-ask {:ru "Удалить этот фильтр?" :de "Diesen Filter löschen?" :en "Delete this filter?"}
    :ui/fx-applied {:ru "Применён" :de "Angewendet" :en "Applied"}
    :ui/watch-started {:ru "Слежу: когда узлы изменятся, напишу в «Обсуждениях» с упоминанием вас." :de "Beobachtet: Ändern sich die Knoten, steht es unter «Diskussionen», mit Erwähnung von Ihnen." :en "Watching: when its nodes change, you are mentioned in Conversations."}

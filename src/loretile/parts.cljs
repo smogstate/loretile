@@ -433,6 +433,7 @@
    chip's ☰, which opens the edge's own fields (the popup's edge panel)."
   [{:keys [kg c writable? x fresher reading? props-btn]}]
   (let [p (store/profile-of kg)
+        back @store/taken-back   ; a part's fields save themselves
         id (:id c)]
     (when-let [rels (relations p (:kind c))]
       [:section.node-parts
@@ -467,6 +468,7 @@
                   (when writable?
                     [x [:part id pid] (ops/change (for [y (cons pid (owned-under kg pid))] [:node-remove y]))])]
                  (when (seq fs)
+                   ^{:key back}
                    [fields/form fs (:properties pc) (fn [f v] (store/append! (ops/change [[:node-set pid {:properties {f v}}]])))
                     (typing/node-problems p pc false) {:scope pid :read-only? (not writable?)}])]))
              (when (and writable? (or (nil? max) (< n max)))

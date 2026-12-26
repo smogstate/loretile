@@ -33,6 +33,7 @@
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
+            [loretile.server.people :as people]
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
             [loretile.server.sessions :as sessions]
@@ -309,15 +310,48 @@
     (let [[[actor principal role]] (q "SELECT actor, principal, role_after FROM access_log WHERE graph=? ORDER BY rowid LIMIT 1" gid)]
       (when (and actor (= actor principal) (= "owner" role)) actor))))
 
-(defn may-change-filter?
-  "May `who` change or delete saved filter `f` ({:owner :scope})? A filter is
-   everyone's on its ontology, so not everyone's to change: its author's, or
-   an editor's of the ONTOLOGY graph it is kept under (`scope`) — a shipped
-   one, which nobody edits, an admin's. Anyone's while no sign-in mode is on."
+(defn filter-right
+  "What `who` may do with saved filter `f` ({:owner :scope :graph}): :change
+   it, :use it, or nil — for them there is none. It is there for its author and
+   for whoever may view the graph it was saved on (`graph`; one saved before
+   2026-12-26 names none: everyone's on its ontology). Of those its author
+   changes it, and an editor of the ONTOLOGY graph it is kept under (`scope`) —
+   a shipped one, which nobody edits, an admin. Anyone while no sign-in mode is on."
   [who f]
+  (cond
+    (not (on?)) :change
+    (and (some? (:id who)) (= (:id who) (:owner f))) :change
+    (and (:graph f) (nil? (role (:graph f) who))) nil
+    (at-least? (role (:scope f) who) :editor) :change
+    :else :use))
+
+(defn clients
+  "The configured clients' principals: [:api :clients], [:mcp :clients], [:changesets :clients]."
+  []
+  (vec (distinct (for [s [:api :mcp :changesets] [n _] (config/get-in-config [s :clients])] (str "client:" (name n))))))
+
+(defn owner-reads?
+  "May one of graph `gid`'s owners — by its grants, an admin only when one
+   names them — view graph `g`, with the roles they hold now, whichever they
+   act as? A group that owns it is each person known here who holds it. Nobody
+   the directory says is gone, no client the configuration no longer has. With
+   no sign-in mode on, yes. A person who owns it is not looked up in the
+   directory for a `g` open to everyone.
+   ponytail: a group's members are asked by their groups as of their last
+   sign-in, and only who would view `g` by those is asked of the directory: a
+   role the directory gave since counts from their next sign-in."
+  [gid g]
   (or (not (on?))
-      (and (some? (:id who)) (= (:id who) (:owner f)))
-      (at-least? (role (:scope f) who) :editor)))
+      (let [held #(when-not (people/gone? %) {:id % :roles (people/held-roles %)})]
+        (boolean
+         (some (fn [[p]]
+                 (let [[_ kind n] (re-matches #"(group|client):(.*)" p)]
+                   (case kind
+                     "client" (and (some #{p} (clients)) (role g {:client n}))
+                     "group" (or (role g {:id p :roles [n]})
+                                 (some #(and (role g %) (let [now (held (:id %))] (and (some #{n} (:roles now)) (role g now)))) (people/holding n)))
+                     (or (role g {:id "*"}) (role g (held p))))))
+               (q "SELECT principal FROM grants WHERE graph=? AND role='owner'" gid))))))
 
 (defn created!
   "`owned!` after the fact, under the grants' lock — for a graph made outside
@@ -331,11 +365,6 @@
   (when (on?)
     (locking writing-lock
       (doseq [[p] (q "SELECT principal FROM grants WHERE graph=?" gid)] (put! gid p nil actor)))))
-
-(defn clients
-  "The configured clients' principals: [:api :clients], [:mcp :clients], [:changesets :clients]."
-  []
-  (vec (distinct (for [s [:api :mcp :changesets] [n _] (config/get-in-config [s :clients])] (str "client:" (name n))))))
 
 (defn turned-on!
   "At every start with sign-in on (wiki/Sign-In.md § 5): each graph that has

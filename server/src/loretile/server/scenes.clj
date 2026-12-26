@@ -628,7 +628,8 @@
 ;; A FILTER is a named condition (loretile.filter's text), kept in the
 ;; `filters` table (loretile.server.events) under the ONTOLOGY of the graph it
 ;; was written on: every graph on that ontology lists it (a graph on none: its
-;; own id). Verified against the ontology before it is stored — a filter the
+;; own id) to those who may have it — the row names the graph it was saved on
+;; (access/filter-right). Verified against the ontology before it is stored — a filter the
 ;; ontology does not answer is refused with every problem.
 
 (defn filter-scope
@@ -636,7 +637,13 @@
   [gid]
   (let [o (:ontology (graphs/heads gid)) o (if (map? o) (:graph o) o)] (if (schema/graph-id? o) o gid)))
 
-(def ^:private fcols "id, scope, title, text, owner, created, changed")
+(def ^:private fcols "id, scope, title, text, owner, created, changed, graph")
+
+(defn- right
+  "What the asker may do with filter `row` (`fcols`): :change, :use or nil —
+   `may`: access/filter-right of who asks (none given: anything)."
+  [may [_ scope _ _ owner _ _ graph]]
+  (if may (may {:scope scope :owner owner :graph graph}) :change))
 
 (defn- ->filter [voc [id scope title text owner created changed]]
   (let [ps (:problems (query/check-filter text voc))]
@@ -645,12 +652,15 @@
       ps (assoc :problems (mapv :msg ps) :why (why ps)))))
 
 (defn filters
-  "The filters graph `gid` lists — those of its ontology — by title; each
-   checked against the ontology as it stands (:problems when it no longer
-   fits), :fixed true when the asker may not change it (`may-change?`)."
-  [gid & [may-change?]]
+  "The filters graph `gid` lists — those of its ontology the asker has
+   (`right`) — by title; each checked against the ontology as it stands
+   (:problems when it no longer fits), :fixed true when it is not the asker's
+   to change."
+  [gid & [may]]
   (let [voc (vocabulary gid)]
-    (mapv #(let [f (->filter voc %)] (cond-> f (not ((or may-change? any?) f)) (assoc :fixed true))) (q (str "SELECT " fcols " FROM filters WHERE scope=? ORDER BY title, id") (filter-scope gid)))))
+    (vec (for [row (q (str "SELECT " fcols " FROM filters WHERE scope=? ORDER BY title, id") (filter-scope gid))
+               :let [r (right may row)] :when r]
+           (cond-> (->filter voc row) (= :use r) (assoc :fixed true))))))
 
 (def ^:private filter-schema
   [:map [:id {:optional true} [:fn {:error/message "letters, digits, . _ - (at most 128)"} graphs/valid-id?]]
@@ -663,20 +673,24 @@
   (if-let [ps (:problems (query/check-filter (str text) (vocabulary gid)))] {:problems (mapv :msg ps) :why (why ps)} {:ok true}))
 
 (defn- fixed
-  "The refusal of a change to filter `row` (`fcols`) its asker may not make, or nil.
-   `may-change?`: access/may-change-filter? of who asks (none given: anyone)."
-  [may-change? row]
+  "The refusal of a change to filter `row` (`fcols`) its asker may not make, or
+   nil: one they do not have is none (404), whatever its id says it is."
+  [may [id :as row]]
   (when row
-    (let [[id scope _ _ owner] row]
-      (when-not ((or may-change? any?) {:id id :scope scope :owner owner})
-        [403 {:error "everyone on this ontology uses this filter: its author or an editor of the ontology changes it — save yours as a new one"}]))))
+    (case (right may row)
+      :change nil
+      :use [403 {:error "others use this filter too: its author or an editor of the ontology changes it — save yours as a new one"}]
+      [404 {:error (str "no filter " id)}])))
 
 (defn save-filter!
   "Create or update (by its id) a filter of graph `gid`'s ontology →
    [status filter-or-{:error :problems}]: 400 when its text does not read or
    names what the ontology does not declare — nothing stored; 403 to change
-   one that is not the asker's to change (`fixed`)."
-  [gid f & [may-change?]]
+   one that is not the asker's to change, 404 one they do not have (`fixed`).
+   The graph it was saved on (access/filter-right) is `gid` when it is new or
+   its author saves it (`:owner f`, who saves: main/as-person); saved by
+   somebody else it stays that of its author, or none."
+  [gid f & [may]]
   (if-let [p (some-> (m/explain filter-schema f) me/humanize)]
     [400 {:error "not a filter: {title, text, owner?, id?}" :problems [(pr-str p)]}]
     (let [scope (when (graphs/exists? gid) (filter-scope gid))
@@ -687,12 +701,12 @@
       (cond
         (nil? scope) [404 {:error (str "no graph " gid)}]
         ps [400 {:error "the filter does not fit the ontology" :problems (mapv :msg ps) :why (why ps)}]
+        (fixed may old) (fixed may old)
         (and old (not= scope (second old))) [409 {:error (str "filter " (:id f) " belongs to another ontology")}]
-        (fixed may-change? old) (fixed may-change? old)
-        old (do (x! "UPDATE filters SET title=?, text=?, changed=? WHERE id=?" (:title f) (:text f) now (:id f))
+        old (do (x! "UPDATE filters SET title=?, text=?, changed=?, graph=CASE WHEN owner=? THEN ? ELSE graph END WHERE id=?" (:title f) (:text f) now (:owner f) gid (:id f))
                 [200 (->filter voc (first (q (str "SELECT " fcols " FROM filters WHERE id=?") (:id f))))])
         :else (let [id (or (:id f) (subs (str/replace (str (random-uuid)) "-" "") 0 12))]
-                (x! (str "INSERT INTO filters (" fcols ") VALUES (?,?,?,?,?,?,?)") id scope (:title f) (:text f) (not-empty (:owner f)) now now)
+                (x! (str "INSERT INTO filters (" fcols ") VALUES (?,?,?,?,?,?,?,?)") id scope (:title f) (:text f) (not-empty (:owner f)) now now gid)
                 [200 (->filter voc (first (q (str "SELECT " fcols " FROM filters WHERE id=?") id)))])))))
 
 ;; SHIPPED filters (kg/demo/<ontology>.filters.edn, loretile.server.demos): a demo
@@ -729,17 +743,17 @@
                                :else nil)]                                    ; edited: left alone
                :when act]
            (do (case act
-                 :insert (x! (str "INSERT INTO filters (" fcols ") VALUES (?,?,?,?,?,?,?)") id gid title text "loretile" now now)
+                 :insert (x! (str "INSERT INTO filters (" fcols ") VALUES (?,?,?,?,?,?,?,?)") id gid title text "loretile" now now gid)
                  :update (x! "UPDATE filters SET title=?, text=?, changed=? WHERE id=?" title text now id))
                (x! "INSERT OR REPLACE INTO shipped_filters (id, scope, hash) VALUES (?,?,?)" id gid h)
                id)))))
 
 (defn delete-filter!
   "Filter `id` of graph `gid`'s ontology gone → [status body]; 403 when it is
-   not the asker's to delete (`fixed`)."
-  [gid id & [may-change?]]
+   not the asker's to delete, 404 when they have none such (`fixed`)."
+  [gid id & [may]]
   (let [row (first (q (str "SELECT " fcols " FROM filters WHERE scope=? AND id=?") (filter-scope gid) (str id)))]
     (cond
       (nil? row) [404 {:error (str "no filter " id)}]
-      (fixed may-change? row) (fixed may-change? row)
+      (fixed may row) (fixed may row)
       :else (do (x! "DELETE FROM filters WHERE id=?" (str id)) [200 {:deleted id}]))))

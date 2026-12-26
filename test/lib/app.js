@@ -254,10 +254,10 @@ const packagesFrom = (dir, entries, locale = 'ru') => entries.map(([id, base, re
   return { id, log: fs.readFileSync(path.join(dir, `${base}.${locale}.edn`), 'utf8'), filters: opt(base + '.filters.edn'), tiles: opt(base + '.tiles.edn'), requires: requires || [] };
 });
 
-// A button that decides something for good takes no press for 0.5 s after any press on the page, or
-// after such a button came or went by itself (loretile.final). `rested`: until one is taken again;
+// A button that decides something for good takes no press made within 0.5 s of any press on the page, or
+// of its own coming (loretile.final). `rested`: until every one on the page takes a press again;
 // `live`: a click on such a button then; `liveEval`: page.evaluate then, for a click made in the page.
-const rested = (page) => page.waitForFunction(() => cljs.core.deref(loretile.final$.resting) === null, { timeout: 15000 });
+const rested = (page) => page.waitForFunction(() => cljs.core.deref(loretile.final$.resting) === null && !document.querySelector('[aria-disabled="true"]'), { timeout: 15000 });
 const live = async (page, sel) => { await page.waitForSelector(sel, { timeout: 15000 }); await rested(page); return page.click(sel); };
 const liveEval = async (page, f, ...args) => { await rested(page); return page.evaluate(f, ...args); };
 // every such button `sel` names, one after another (one that stays, a refused card's, is passed by)
@@ -269,4 +269,37 @@ const liveAll = async (page, sel) => {
   }
 };
 
-module.exports = { startApp, rested, live, liveEval, liveAll, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };
+/**
+ * A press made AT `at` — ms of the page's performance.now; left out: now — on a
+ * spot {x, y} (held `hold` ms; by touch where the page has it) or of a key
+ * ('Enter'). The event itself carries that time, however late a busy machine
+ * sends or handles it: a check of a pace measures the pace, not the machine
+ * (4 s behind at most, for the page takes one of more than 5 s ago for a new
+ * one). → when it was made.
+ */
+const pressAt = async (page, where, { at, hold = 80 } = {}) => {
+  const cdp = await page.createCDPSession();
+  const { origin, now } = await page.evaluate(() => ({ origin: performance.timeOrigin, now: performance.now() }));
+  at = Math.max(at === undefined ? now : at, now - 4000);
+  const send = (what, ms, args) => cdp.send('Input.' + what, { ...args, timestamp: (origin + at + ms) / 1000 });
+  await sleep(Math.max(0, at - now));
+  if (typeof where === 'string') {
+    const key = { key: where, code: where, windowsVirtualKeyCode: 13 };
+    await send('dispatchKeyEvent', 0, { type: 'keyDown', text: '\r', ...key }); await send('dispatchKeyEvent', 20, { type: 'keyUp', ...key });
+    await cdp.detach(); return at;
+  }
+  const spot = { x: where.x, y: where.y };
+  if (page.viewport().hasTouch) {
+    await send('dispatchTouchEvent', 0, { type: 'touchStart', touchPoints: [spot] }); await sleep(hold);
+    await send('dispatchTouchEvent', hold, { type: 'touchEnd', touchPoints: [] });
+  } else {
+    const left = { ...spot, button: 'left', clickCount: 1 };
+    await send('dispatchMouseEvent', 0, { type: 'mouseMoved', ...spot });
+    await send('dispatchMouseEvent', 0, { type: 'mousePressed', ...left }); await sleep(hold);
+    await send('dispatchMouseEvent', hold, { type: 'mouseReleased', ...left });
+  }
+  await cdp.detach();
+  return at;
+};
+
+module.exports = { startApp, pressAt, rested, live, liveEval, liveAll, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };

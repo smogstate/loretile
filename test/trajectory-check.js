@@ -15,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,7 +95,7 @@ const focused = (page) => page.evaluate(() => document.activeElement && document
     // a run on the server: part 1 retried once, part 2 refused
     await (await page.$('.composer input[type=file]')).uploadFile(A, B);
     await until(() => page.$('.run-estimate .run-go'), 10000);
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     await until(() => page.$('.run-card'), 10000);
     const gid = await until(() => page.evaluate(() => cljs.core.get(loretile.chat.run.state, cljs.core.keyword('session'))), 10000);
     const ended = await until(async () => /:state "failed"/.test((await api(page, `{:op "status" :session "${gid}" :author {:id "a-vera"}}`)).text), 60000);
@@ -202,7 +202,7 @@ const focused = (page) => page.evaluate(() => document.activeElement && document
     await sleep(300);
     await (await page.$('.composer input[type=file]')).uploadFile(C, C2);
     await until(() => page.$('.run-estimate .run-go'), 10000);
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     const slowGid = await until(() => page.evaluate(() => cljs.core.get(loretile.chat.run.state, cljs.core.keyword('session'))), 10000);
     await page.goto(app.base + '#/sessions/' + encodeURIComponent(slowGid), { waitUntil: 'networkidle0' });
     await until(() => page.$('#traj-tab-trajectory'), 5000);

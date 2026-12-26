@@ -28,7 +28,8 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
         properties: { base: 'text', pattern: '^v[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$', example: 'v1.2.3' } },
       { id: 'Release', title: 'Release', properties: { fields: {
         name: { value: 'text', required: true, min: 3, max: 10, description: 'Короткое имя релиза' },
-        version: { value: 'semver' }, build: { value: 'integer', min: 1, max: 50 }, notes: { value: 'text' } } } }] })).stored, 'an ontology whose enums carry labels');
+        version: { value: 'semver' }, build: { value: 'integer', min: 1, max: 50 }, notes: { value: 'text' } } } },
+      { id: 'Note', title: 'Note' }] })).stored, 'an ontology whose enums carry labels');
   const bad = await patch({ graph: ONT, id: 'o2', nodes: [{ id: 'Job', title: 'Job', properties: { fields: { kind: { value: 'text', enum: ['a'], labels: ['a'] } } } }] });
   check(!bad.stored, 'labels that are no object are refused in the ontology graph');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
@@ -36,6 +37,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
             { id: 's1', type: 'Service', title: 'Альфа', properties: { env: 'dev', replicas: 1 } },
             { id: 's2', type: 'Service', title: 'Бета', properties: { env: 'prod', replicas: 5 } },
             { id: 's3', type: 'Service', title: 'Гамма', properties: { env: 'stage', replicas: 10 } },
+            { id: 'n1', type: 'Note', title: 'Заметка', properties: { owner: 'Вера' } },
             { id: 'r1', type: 'Release', title: 'Релиз', properties: { name: 'alpha' } }] })).stored, 'a data graph with four services and a release');
   const schema = await fetch(app.base + 'api/schema', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify({ graph: DATA, type: 'Service' }) }).then((r) => r.ok ? r.json() : null).catch(() => null);
@@ -61,8 +63,14 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     return row && row.closest('.field-head').nextElementSibling;
   }, name);
 
+  // what heads a node's values: «Поля» where its type declares fields, «Свойства» where it does not (2026-12-26)
+  const heads = () => page.$eval('.node-props > h3', (e) => e.textContent);
+  await page.goto(app.base + '#/c/n1', { waitUntil: 'networkidle0' }); await sleep(800);
+  const freeHead = await heads();
+
   // the enum's select: labels shown, the raw value written
   await page.goto(app.base + '#/c/s0', { waitUntil: 'networkidle0' }); await sleep(800);
+  check(freeHead === 'Свойства' && await heads() === 'Поля', `a typed node's values are headed «Поля», a node's of a type without fields «Свойства»: ${await heads()}, ${freeHead}`);
   const env = await fieldInput('env');
   const opts = await env.evaluate((e) => [...e.options].map((o) => [o.value, o.textContent]));
   check(JSON.stringify(opts.slice(1)) === JSON.stringify([['dev', 'Разработка'], ['stage', 'stage'], ['prod', 'Production']]),
@@ -247,6 +255,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   await page.evaluate((o) => { localStorage.setItem('loretile-graph', `"${o}"`); sessionStorage.setItem('loretile-graph', `"${o}"`); }, ONT);
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
   await page.goto(app.base + '#/c/Service', { waitUntil: 'networkidle0' }); await sleep(800);
+  check(await heads() === 'Свойства', 'and the type itself, in the ontology, has «Свойства»: ' + await heads());
   // the type's colour (the «learnable» flag this used to toggle is gone)
   await page.click('.node-props .node-look > summary'); await sleep(200);
   await page.evaluate(() => {

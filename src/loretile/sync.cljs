@@ -46,16 +46,18 @@
   the node popup — its fields are semi-controlled (they keep what is in their
   DOM), so a remount shows the new values."}
   remote-rev (r/atom 0))
-(defonce ^{:doc "Others changed the open graph while a field of the popup was being
-  typed in: not remounted under the person's hands — a note offers «Обновить»
+(defonce ^{:doc "Others changed the open graph while something was being typed in the
+  popup (`typing?`): not remounted under the person's hands — a note offers «Обновить»
   (`take-remote!`)."}
   remote-note (r/atom false))
 
 (defn- typing?
-  "Is a field of the node popup focused (an edit in progress)?"
+  "Is an edit in progress in the node popup: a field of it focused, or one of its
+   forms half filled (it stands there after a refusal, the focus elsewhere)?"
   []
   (let [^js a js/document.activeElement]
-    (boolean (and a (.closest a ".gpopup") (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName a)) (.-isContentEditable a))))))
+    (boolean (or (and a (.closest a ".gpopup") (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName a)) (.-isContentEditable a)))
+                 (some (fn [[_ _ _ ^js form]] (.closest form ".gpopup")) (store/half-typed))))))
 
 (defn take-remote!
   "Show others' edits in the popup now (its «Обновить»): remounted, what was
@@ -163,9 +165,11 @@
   "POST api/graph/<op> with `body` — EDN naming the graph ({:graph urn …}):
    no id is ever in a URL. A promise of the answer's text; a 422 (the
    server's guard refused) rejects with the reason read, any other failure
-   with its status. `timeout` (ms): no answer by then rejects. `json?`: the
-   body as JSON — for one that carries someone's own keys, which EDN would
-   print as broken keywords."
+   with its status — a 404 or 410 only when the server itself says it, naming
+   the graph («no graph <urn>»): any other is a proxy's while the server is
+   replaced, no answer (502), and takes no graph off this device. `timeout`
+   (ms): no answer by then rejects. `json?`: the body as JSON — for one that
+   carries someone's own keys, which EDN would print as broken keywords."
   [op body & [{:keys [timeout json?]}]]
   (-> (p/let [t0 (js/Date.now)
               ^js r (js/fetch (str "api/graph/" op) (cond-> {:method "POST" :headers {"content-type" (if json? "application/json" "application/edn")}
@@ -180,9 +184,19 @@
                                 (= 422 (.-status r)) (p/then (.text r) #(p/rejected (ex-info "refused" {:status 422 :body (reader/read-string %)})))
                                 ;; the server's own words (its JSON {error, problems} or text), never a bare «HTTP 400»
                                 :else (p/then (.text r)
-                                              (fn [t] (p/rejected (ex-info (or (server-reason t) (str "HTTP " (.-status r))) {:status (.-status r) :text t})))))))))
+                                              (fn [t] (p/rejected (ex-info (or (server-reason t) (str "HTTP " (.-status r)))
+                                                                           {:status (if (and (#{404 410} (.-status r)) (not (str/includes? t (str (:graph body))))) 502 (.-status r))
+                                                                            :text t})))))))))
 
 (defn- graph-edn [op body & [opts]] (p/then (graph-op op body opts) reader/read-string))
+
+(defn- graph-stands
+  "`graph-edn` of an op the server answers with where the graph stands (`:seq`:
+   an append, a pull). Anything else with a 200 — a proxy's empty body or page —
+   is no answer of the server, as a list that is none (`server-graphs`): an edit
+   counted as stored by it was lost."
+  [op body & [opts]]
+  (p/then (graph-edn op body opts) #(if (and (map? %) (:seq %)) % (p/rejected (ex-info "no answer of the server's" {})))))
 
 (defn- answer-ms
   "How long a sync request waits for the server (sending `n` events): no
@@ -191,13 +205,16 @@
   (+ 12000 (* 5 n)))
 
 (defn server-graphs
-  "Promise of every graph the server keeps: [{:id :title :ontology …}]."
+  "Promise of every graph the server keeps: [{:id :title :ontology …}]. An
+   answer that is no list (a proxy's empty body or page) rejects: read as «no
+   graphs», it took every graph off this device."
   []
-  (-> (js/fetch "api/graphs" #js {:redirect "manual" :signal (js/AbortSignal.timeout (answer-ms 0))})
+  ;; never the browser's copy of one: Chrome keeps a proxy's 410 for good
+  (-> (js/fetch "api/graphs" #js {:redirect "manual" :cache "no-store" :signal (js/AbortSignal.timeout (answer-ms 0))})
       (p/then (fn [^js r] (cond (login-page? r) (signed-out)
                                 (.-ok r) (.text r)
                                 :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
-      (p/then reader/read-string)))
+      (p/then (fn [text] (let [l (reader/read-string text)] (if (sequential? l) l (p/rejected (ex-info "no list of graphs" {}))))))))
 
 (def listed "The server's graphs as last listed (`store/listed`: titles are read there too)." store/listed)
 
@@ -215,7 +232,7 @@
    a site whose database never had them). Only graphs known to have been the
    server's (`servers?`), and only those whose queue was empty when the list
    was asked (`idle`) and still is: a graph stored meanwhile is kept, an edit
-   waiting goes to the server first (`gone!`)."
+   waiting goes to the server first (`sync!`)."
   [srv idle]
   (let [ids (set (map :id srv))]
     (doseq [{:keys [id]} @store/graphs
@@ -296,19 +313,6 @@
                    (swap! listed #(if (sequential? %) (vary-meta % assoc :stale true) :error))
                    (lost! e :quiet))))))
 
-(defn- gone!
-  "Graph `gid` cannot be written: deleted on the server, or no role on it any
-   more (`kind` :graph-deleted), or a graph made here whose URN another graph
-   took first (:graph-id-taken). Its queued edits answer so, it leaves this
-   device, the banner names it and what was not stored (`store/lost-words`)."
-  ([gid] (gone! gid :graph-deleted))
-  ([gid kind]
-   (let [detail (if (= kind :graph-id-taken) gid (store/graph-title gid)) lost (store/lost-words gid)]
-     (store/dropped! gid (map :ev/id (store/graph-events gid)) {:error kind :detail detail})
-     (store/drop-graph! gid)
-     (reset! store/last-error {:error kind :detail detail :lost lost})
-     (refresh-list!))))
-
 (defn ask-again!
   "What a render asked for did not come: `forget!`, after which the next one
    asks it anew, runs at the pull's pace — at once, the next render followed at
@@ -353,6 +357,8 @@
                                                        "{\"seq\":0,\"head\":0,\"nodes\":[],\"edges\":[],\"discarded\":[]}"
                                                        (p/rejected e)))))
                            ^js d (js/JSON.parse rows)
+                           ;; a proxy's own JSON, as `graph-stands`: opened, the graph stood empty, to add to
+                           _ (when-not (.-seq d) (throw (ex-info "no answer of the server's" {})))
                            ;; hidden: {topic id → links left out}, its keys stay ids
                            w (when-let [^js jw (.-window d)]
                                (assoc (js->clj jw :keywordize-keys true) :hidden (js->clj (.-hidden jw))))]
@@ -454,6 +460,26 @@
           (p/catch #(swap! action-asks update k assoc :head head :asking? false))))
     (or (:actions s) [])))
 
+(defonce ^:private type-asks (r/atom {}))   ; [ontology type] → {:stamp :node :at :asking?} — never on the device, never in a graph
+
+(defn type-node
+  "Type `type`'s node as ontology graph `oid` holds it TODAY, read from that
+   graph itself (`POST /api/graph/node`: a role on a data graph is none on its
+   ontology, the server says who may) — {:node :at (when it came)}. Asked once
+   per `stamp`, the last answer meanwhile. Not theirs to read, or no such type:
+   no :node. No answer: asked again in 10 s, while something shows it."
+  [oid type stamp]
+  (let [k [oid type] s (get @type-asks k)
+        got! (fn [node] (swap! type-asks assoc k {:stamp stamp :node node :at (js/Date.now)}))]
+    (when (and (not= stamp (:stamp s)) (not (:asking? s)))
+      (swap! type-asks assoc-in [k :asking?] true)
+      (-> (graph-op "node" {:graph oid :id type})
+          (p/then #(let [[class data] (.-node ^js (js/JSON.parse %))] (got! (when (= "concepts" class) (second (gs/row->node class data))))))
+          (p/catch (fn [e] (if (#{403 404 410} (:status (ex-data e)))
+                             (got! nil)
+                             (js/setTimeout #(swap! type-asks assoc-in [k :asking?] false) 10000))))))
+    s))
+
 (defonce ^:private personal-values (r/atom {}))   ; reference id → value, ::erased, or ::asking
 
 (defn personal
@@ -541,7 +567,7 @@
 (defn- fetch-log!
   "Graph `gid`'s whole log: the server's, then this browser's unconfirmed events."
   [gid]
-  (p/let [{evs :events} (graph-edn "events" {:graph gid :after 0})]
+  (p/let [{evs :events} (graph-stands "events" {:graph gid :after 0})]
     (let [have (set (map :ev/id evs))]
       (into (vec evs) (remove #(have (:ev/id %)) (store/graph-events gid))))))
 
@@ -657,15 +683,15 @@
   [id]
   (if (seq (store/ontology-users id))
     (do (reset! store/last-error {:error :ontology-in-use :detail id}) (p/resolved false))
-  (-> (js/fetch "api/graph/delete" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:graph id})})
-      (p/then (fn [^js r]
-                (cond
-                  ;; 404: the server never had it (a graph whose first edit never
-                  ;; reached it) — gone from here too
-                  (or (.-ok r) (= 404 (.-status r))) (store/delete-graph! id)
-                  (= 409 (.-status r)) (do (reset! store/last-error {:error :ontology-in-use :detail id}) false)
-                  :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
-      (p/catch (fn [e] (lost! e) false)))))
+  (-> (graph-op "delete" {:graph id})
+      (p/then (fn [_] (store/delete-graph! id)))
+      (p/catch (fn [e]
+                 (case (:status (ex-data e))
+                   ;; the server never had it (a graph whose first edit never
+                   ;; reached it) — gone from here too
+                   404 (store/delete-graph! id)
+                   409 (do (reset! store/last-error {:error :ontology-in-use :detail id}) false)
+                   (do (lost! e) false)))))))
 
 (defn open-server-graph!
   "Bring a server graph onto this device and open it: its seed (the
@@ -834,7 +860,7 @@
       0
       (p/let [ms (answer-ms (count tail))
               {pushed-seq :seq events :events rows :rows}
-              (graph-edn "append"
+              (graph-stands "append"
                          ;; a graph made here (its seed at 0) is CREATED by this push: the
                          ;; server refuses it (409) when its URN is taken
                          (cond-> {:graph gid :events tail :after known :since (store/seed-head gid)
@@ -871,8 +897,8 @@
       (swap! status assoc gid :syncing)
       (-> (p/let [pulled (if push-only?
                            0
-                           (p/let [answer (-> (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
-                                                         {:timeout (answer-ms 0)})
+                           (p/let [answer (-> (graph-stands "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
+                                                            {:timeout (answer-ms 0)})
                                               ;; signed in, a graph not on the server yet (its first edit on its
                                               ;; way) answers 404 (loretile.server.access): nothing to pull. One it
                                               ;; held: the role on it is gone, the list forgets it here (`prune!`)
@@ -892,14 +918,22 @@
             (online!)
             {:pulled pulled :pushed pushed})
           (p/catch (fn [e]
-                     (let [{code :status body :body} (ex-data e)]
+                     (let [{code :status body :body text :text} (ex-data e)]
                        (cond
-                         ;; deleted on the server (another browser, or this one before)
-                         (= 410 code) (gone! gid)
-                         ;; signed in, an edit to a graph this person has no role on (any more)
-                         (= 404 code) (gone! gid)
-                         ;; a graph made here whose URN another graph took first
-                         (= 409 code) (gone! gid :graph-id-taken)
+                         ;; deleted on the server (another browser, or this one before); signed in, 404:
+                         ;; an edit to a graph this person has no role on (any more); 409: a graph made
+                         ;; here whose URN another graph took first
+                         (#{404 409 410} code)
+                         (do (store/vanished! gid (if (= 409 code) :graph-id-taken :graph-deleted)) (refresh-list!))
+                         ;; they may only read it now (their role was lowered meanwhile): the server
+                         ;; answered, it is no lost connection. A field's edit is held, «not saved»,
+                         ;; the words of any other are in the banner; the list brings the role
+                         (and (= 403 code) (re-find #"your role on |a viewer changes" (str text)))
+                         (let [q (store/graph-events gid) title (store/graph-title gid)]
+                           (store/dropped! gid (map :ev/id q) {:error :role-viewer :detail title})
+                           (store/lose! gid :role-viewer title (store/typed-in (remove (set (get @store/unsaved gid)) q)))
+                           (swap! status assoc gid :ok)
+                           (refresh-list!))
                          (= 422 code)
                          ;; refused on the graph as it stands there: that edit goes, now;
                          ;; the rest of the batch was not judged — it goes again
@@ -976,7 +1010,8 @@
 (defn copy-settled!
   "Data graph `gid` as the server's ontology sync leaves it: asks once the
    syncs queued so far have run (`POST api/graph/synced`) — its refusal, if
-   the newest copy would break its data, kept in `store/sync-refused` — then
+   the newest copy would break its data, or it is a copy of a graph cut off
+   from its ontology (`:cut-off`), kept in `store/sync-refused` — then
    pulls its rows. The browser writes no copy. A promise, settled either way."
   [gid]
   (-> (p/let [{:keys [refused]} (graph-edn "synced" {:graph gid} {:timeout 20000})]

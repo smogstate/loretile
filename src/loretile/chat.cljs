@@ -5868,6 +5868,14 @@
     (not= :edge card) true
     :else (and (get-in kg [:concepts (:from data)]) (get-in kg [:concepts (:to data)]))))
 
+(defn- keyed
+  "[[key card] …]: a card's React key is what it is ABOUT, never its place — one
+   that moves up as the first is accepted stays the same element, or its buttons
+   would come anew and rest (loretile.final). Two about the same: numbered."
+  [cs]
+  (let [about (mapv (fn [{:keys [card data]}] (str card (or (:id data) (hash data)) (:from data) (:to data))) cs)]
+    (map-indexed (fn [i c] [(str (about i) "/" (count (filter #{(about i)} (take i about)))) c]) cs)))
+
 (defn- cards-panel []
   (let [kg (store/kg)
         ;; another graph's topics are not in this fold — show its pile as is,
@@ -5914,8 +5922,7 @@
                (t (if (:ontology-graph? kg) :chat/accept-all-relations :chat/accept-all-links) {"{n}" (count links)})])
             (when (pos? held) [:span.muted.accept-all-held (t :chat/accept-all-held {"{n}" held})])])))
      (for [c pinned] ^{:key (get-in c [:data :id])} [card-with-why c])
-     (for [[i c] (map-indexed vector shown)]
-       ^{:key (str i (get-in c [:data :id]) (get-in c [:data :from]) (get-in c [:data :to]))} [card-with-why c])
+     (for [[k c] (keyed shown)] ^{:key k} [card-with-why c])
      (when (> (count ready) (count shown))
        [:p.muted.more (t :chat/more-cards {"{n}" (- (count ready) (count shown))})])
      (when (pos? waiting)
@@ -6030,7 +6037,7 @@
       (when share (str " " (t :chat/run-estimate-share {"{pct}" (max 1 (js/Math.round (* 100 share)))})))]
      (when refusal [:p.card-why (t :chat/run-too-big)])
      [:div.row
-      (when-not refusal [:button.primary.run-go {:on-click start-run!} (t :chat/run-go)])
+      (when-not refusal [final/button :button.primary.run-go {:on-click start-run!} (t :chat/run-go)])
       [:button.run-cancel {:on-click cancel-run!} (t :chat/cancel)]]]))
 
 (defn- run-card

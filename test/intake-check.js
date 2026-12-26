@@ -319,7 +319,7 @@ const gateway = http.createServer((req, res) => {
   for (let i = 0; i < 40 && !est; i++) { await sleep(250); est = await page.$eval('.run-estimate .run-line', (e) => e.textContent).catch(() => ''); }
   check(/частей 21, около [\d\s]+ единиц текста/.test(est), 'a server read says what it costs before it starts: ' + est);
   check(parts.length === 0, 'and nothing is read before Start');
-  await page.click('.run-estimate .run-go');
+  await live(page, '.run-estimate .run-go');
   for (let i = 0; i < 120 && !(await page.$('.run-card .run-dismiss')); i++) await sleep(250);
   check(parts.length === 21 && new Set(parts).size === 21, `every part read by one model call on the server: ${parts.length} calls, ${new Set(parts).size} parts`);
   check((await topicCalls()) === pageCalls, 'the page itself called no model for it');

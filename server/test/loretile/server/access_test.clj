@@ -10,6 +10,7 @@
             [loretile.server.access :as access]
             [loretile.server.cards :as cards]
             [loretile.server.config :as config]
+            [loretile.server.directory :as directory]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.main :as main]
@@ -1132,39 +1133,259 @@
           (go "/api/session" "clerk" {:op "stop" :session sid}))))
    {:new-graph-access :none}))
 
-(deftest a-shared-filter-is-its-authors-or-the-ontologys-editors
+;; until 2026-12-26 everyone with a graph on the ontology read every filter: its title, the values
+;; it compares with, its author
+(deftest a-saved-filter-is-its-authors-and-of-who-may-open-its-graph
   (signed-in
-   #(let [O (uniq "f-model") A (uniq "f-a") M (uniq "f-m")
+   #(let [O (uniq "f-model") A (uniq "f-a") M (uniq "f-m") M2 (uniq "f-m2") alice "alice@acme.com" mallory "mallory@acme.com" modeller "modeller@acme.com"
           op (fn [login o b & [roles]] (let [[s t] (call "POST" (str "/api/graph/" o) :login login :roles roles :body b)] [s (json/read-str t :key-fn keyword)]))
-          listed (fn [login g] (into {} (map (juxt :title (fn [f] (boolean (:fixed f))))) (second (op login "filters" {:graph g}))))]
+          save! (fn [login g f] (op login "filter-save" {:graph g :filter f}))
+          listed (fn [login g & [roles]] (into {} (map (juxt :title (fn [f] (boolean (:fixed f))))) (second (op login "filters" {:graph g} roles))))
+          share! (fn [g login role] (is (nil? (access/grant! g (login->id login) role "x"))))
+          text-of (fn [id] (ffirst (proj/rows @graphs/db "SELECT text FROM filters WHERE id=?" id)))]
       (graph! O "x" [:graph-set {:ontology "ontology" :title "M"}] [:node-set "Loan" {:title "Loan"}])
-      (access/created! O (who "modeller@acme.com"))
-      (access/grant! O "*" :viewer (login->id "modeller@acme.com"))
-      (doseq [[g login] [[A "alice@acme.com"] [M "mallory@acme.com"]]]
+      (access/created! O (who modeller))
+      (access/grant! O "*" :viewer (login->id modeller))
+      (doseq [[g login] [[A alice] [M mallory] [M2 mallory]]]
         (is (= 200 (first (append-as login g [[:graph-set {:ontology O :title g}]] true)))))
-      (let [[s f] (op "alice@acme.com" "filter-save" {:graph A :filter {:title "Big" :text "title = 'big'"}})
-            id (:id f)]
-        (is (= [200 (login->id "alice@acme.com")] [s (:owner f)]) "its author kept, whatever the browser said")
-        (testing "through a graph of their own on the same ontology: seen, never changed"
-          (is (= {"Big" true} (listed "mallory@acme.com" M)))
-          (is (= 403 (first (op "mallory@acme.com" "filter-save" {:graph M :filter {:id id :title "Big" :text "title = 'none'"}}))))
-          (is (= 403 (first (op "mallory@acme.com" "filter-delete" {:graph M :id id}))))
-          (is (= ["title = 'big'"] (map :text (second (op "alice@acme.com" "filters" {:graph A}))))))
-        (testing "a new one of their own: saved, changed, deleted"
-          (let [[s mine] (op "mallory@acme.com" "filter-save" {:graph M :filter {:title "Mine" :text "title = 'm'"}})]
+      (let [[s f] (save! alice A {:title "Big" :text "title = 'big'"})
+            id (:id f) none [404 {:error (str "no filter " id)}]]
+        (is (= [200 (login->id alice)] [s (:owner f)]) "its author kept, whatever the browser said")
+        (is (not (contains? f :graph)) "nor is the graph it was saved on told")
+        (testing "one with no role on its graph: through a graph of their own on the ontology there is none, its id guessed or not"
+          (is (= {} (listed mallory M)))
+          (is (= none (save! mallory M {:id id :title "Big" :text "title = 'none'"}) (op mallory "filter-delete" {:graph M :id id})))
+          (is (= [404 {:error "no filter nothing"}] (op mallory "filter-delete" {:graph M :id "nothing"})) "as for an id nobody has")
+          (testing "an editor of the ontology, and a client, no more than they"
+            (share! M modeller :editor)
+            (is (= {} (listed modeller M)))
+            (is (= none (op modeller "filter-delete" {:graph M :id id})))
+            (is (nil? (access/filter-right {:client "crm"} {:owner "crm" :scope O :graph A})))
+            (is (nil? (access/grant! A "client:crm" :viewer "x")))
+            (is (= :use (access/filter-right {:client "crm"} {:owner "crm" :scope O :graph A})) "a client is never its author"))
+          (is (= "title = 'big'" (text-of id))))
+        (testing "who may open its graph sees it on any graph of the ontology, never changes it"
+          (share! A mallory :viewer)
+          (is (= {"Big" true} (listed mallory M) (listed mallory A)))
+          (is (= 403 (first (save! mallory M {:id id :title "Big" :text "title = 'none'"}))))
+          (is (= 403 (first (op mallory "filter-delete" {:graph M :id id}))))
+          (is (= "title = 'big'" (text-of id))))
+        (testing "a new one of their own: saved, changed, deleted; on a graph nobody else opens, nobody else's"
+          (let [[s mine] (save! mallory M2 {:title "Mine" :text "title = 'm'"})]
             (is (= 200 s))
-            (is (= {"Big" true "Mine" false} (listed "mallory@acme.com" M)))
-            (is (= 200 (first (op "mallory@acme.com" "filter-save" {:graph M :filter {:id (:id mine) :title "Mine" :text "title = 'n'"}}))))
-            (is (= 200 (first (op "mallory@acme.com" "filter-delete" {:graph M :id (:id mine)}))))))
-        (testing "its author and an editor of the ontology change it"
-          (is (= {"Big" false} (listed "alice@acme.com" A)))
-          (is (= 200 (first (op "alice@acme.com" "filter-save" {:graph A :filter {:id id :title "Big" :text "title = 'BIG'"}}))))
-          (access/grant! M (login->id "modeller@acme.com") :editor (login->id "mallory@acme.com"))
-          (is (= 200 (first (op "modeller@acme.com" "filter-delete" {:graph M :id id})))))
-        (testing "a shipped one: an admin's alone"
-          (is (not (access/may-change-filter? (who "mallory@acme.com") {:owner "loretile" :scope "urn:loretile:demo:access-test"})))
-          (is (access/may-change-filter? (who "boss@acme.com" "admin") {:owner "loretile" :scope "urn:loretile:demo:access-test"})))))
+            (is (= {"Big" true "Mine" false} (listed mallory M)))
+            (is (= {} (listed modeller M)))
+            (is (= {"Big" false} (listed alice A)))
+            (is (= 200 (first (save! mallory M {:id (:id mine) :title "Mine" :text "title = 'n'"}))))
+            (is (= {"Mine" false} (listed modeller M)) "its author saved it again on a graph they share: theirs too")
+            (is (= 200 (first (op mallory "filter-delete" {:graph M :id (:id mine)}))))))
+        (testing "its author keeps it without the graph; an admin has every one"
+          (share! A modeller :owner)
+          (share! A alice nil)
+          (is (= 200 (first (append-as alice (str A "-2") [[:graph-set {:ontology O :title "2"}]] true))))
+          (is (= {"Big" false} (listed alice (str A "-2"))))
+          (is (= {"Big" false} (listed "boss@acme.com" M "admin")))
+          (is (= {"Big" false} (listed modeller M)))
+          (is (= 200 (first (save! alice (str A "-2") {:id id :title "Big" :text "title = 'BIG'"}))))
+          (is (= {} (listed modeller M) (listed modeller A)) "saved on another graph by its author, it is that one's"))
+        (testing "an editor of the ontology who may open its graph changes it, through any graph: it stays where its author saved it"
+          (share! (str A "-2") modeller :viewer)
+          (is (= {"Big" false} (listed modeller M)))
+          (is (= 200 (first (save! modeller M {:id id :title "Big" :text "title = 'big!'"}))))
+          (is (= ["title = 'big!'" {}] [(text-of id) (listed mallory M)]) "not the graph's it was changed through")
+          (is (= {"Big" false} (listed alice (str A "-2")) (listed modeller M)))
+          (is (= 200 (first (op modeller "filter-delete" {:graph M :id id}))))
+          (is (nil? (text-of id))))
+        (testing "one that names no graph, from before: everyone's on the ontology — till its author saves it again"
+          (let [[_ {:keys [id]}] (save! modeller A {:title "Old" :text "title = 'old'"})]
+            (share! A mallory nil)
+            (is (= {} (listed mallory M2)))
+            (proj/exec! @graphs/db "UPDATE filters SET graph=NULL WHERE id=?" id)
+            (is (= {"Old" true} (listed mallory M2)))
+            (is (= 403 (first (op mallory "filter-delete" {:graph M2 :id id}))))
+            (is (= 200 (first (op "boss@acme.com" "filter-save" {:graph M :filter {:id id :title "Old" :text "title = 'old!'"}} "admin"))))
+            (is (= ["title = 'old!'" {"Old" true}] [(text-of id) (listed mallory M2)]) "somebody else's change takes it from nobody")
+            (is (= 200 (first (save! modeller A {:id id :title "Old" :text "title = 'older'"}))))
+            (is (= {} (listed mallory M2)))
+            (testing "sign-in off: everyone's, as ever"
+              (with-redefs [access/on? (constantly false)]
+                (is (= ["Old"] (map :title (scenes/filters M2 (fn [f] (access/filter-right nil f))))))))))
+        (testing "a shipped one: everyone's to use, an admin's to change"
+          (let [f {:owner "loretile" :scope "urn:loretile:demo:access-test" :graph "urn:loretile:demo:access-test"}]
+            (is (= :use (access/filter-right (who mallory) f)))
+            (is (= :change (access/filter-right (who "boss@acme.com" "admin") f)))))))
    {:new-graph-access :none}))
+
+;; a file made before: its filters name no graph, but for the shipped ones — their ontology, everyone's,
+;; or an admin's edit of one would have made it theirs alone
+(deftest the-filters-of-an-older-file-gain-their-graph
+  (let [db (proj/open (str (Files/createTempDirectory "loretile-old-filters" (make-array FileAttribute 0)) "/old.sqlite3"))
+        x! (fn [& as] (apply proj/exec! db as))]
+    (try
+      (x! "CREATE TABLE filters (id TEXT PRIMARY KEY, scope TEXT, title TEXT, text TEXT, owner TEXT, created INTEGER, changed INTEGER)")
+      (x! "CREATE TABLE shipped_filters (id TEXT PRIMARY KEY, scope TEXT, hash TEXT)")
+      (x! "INSERT INTO filters VALUES ('p.old','urn:loretile:demo:platform','Old','type = Service','loretile',1,1)")
+      (x! "INSERT INTO shipped_filters VALUES ('p.old','urn:loretile:demo:platform','1')")
+      (x! "INSERT INTO filters VALUES ('mine','urn:acme:model','Mine','title = 1','u-1',1,1)")
+      (dotimes [_ 2] (events/sqlite db))
+      (is (= [["mine" nil] ["p.old" "urn:loretile:demo:platform"]] (map vec (proj/rows db "SELECT id, graph FROM filters ORDER BY id"))))
+      (finally (proj/close db)))))
+
+;; whoever lost all access went on reading each newer version of an ontology in a copy made before
+;; (2026-12-26, decided); a graph that is no copy goes on as ever, whoever owns it
+(deftest a-copy-follows-its-ontology-while-an-owner-may-read-it
+  (signed-in
+   #(let [O (uniq "cut-model") O2 (uniq "cut-other") D (uniq "cut-data") E (uniq "cut-honest") C (uniq "cut-copy") C2 (uniq "cut-copy2") CC (uniq "cut-chain") G (uniq "cut-team") K (uniq "cut-client")
+          alice "alice@acme.com" bob "bob@acme.com" carol "carol@acme.com" eve "eve@acme.com" n (atom 0)
+          op (fn [login o b & [roles]] (let [[s t] (call "POST" (str "/api/graph/" o) :login login :roles roles :body b)]
+                                         [s (if (str/starts-with? t "{\"") (json/read-str t) (edn/read-string t))]))
+          share! (fn [g p role] (is (= 200 (first (op alice "grant" {:graph g :principal (if (str/includes? p "@") (login->id p) p) :role role} "admin"))) (str g p role)))
+          copy! (fn [login from to & [roles]] (is (= 200 (first (op login "copy" {:graph from :to to :title "Copy"} roles)))))
+          ;; the ontology gains a type; the graphs that have it once the sync has run
+          has? (fn [g t] (boolean (some (fn [x] (= t (:id x))) (get-in (graphs/heads g) [:profile :node-types]))))
+          grow! (fn [] (let [t (str "T" (swap! n inc))]
+                         (is (= 200 (first (append-as alice O [[:node-set t {:title t}]]))))
+                         (is (graphs/sync-settled! 10000))
+                         (into #{} (filter (fn [g] (has? g (keyword t)))) [D E C C2 CC G K])))
+          state (fn [login g] (:error (:refused (second (op login "synced" {:graph g})))))]
+      (doseq [o [O O2]] (private! o alice [:graph-set {:ontology "ontology" :title "HR"}] [:node-set "Person" {:title "Person"}]))
+      (doseq [g [D E]] (private! g alice [:graph-set {:ontology O :title "HR data"}] [:node-set "p1" {:kind :Person :title "P1"}]))
+      (testing "an honest data graph: its owner has no role on the ontology"
+        (access/grant! E (login->id eve) :owner "x")
+        (access/grant! E (login->id alice) nil "x")
+        (is (nil? (access/role O (who eve)))))
+      (share! D bob :viewer)
+      (copy! bob D C)
+      (is (= D (:copy-of (:meta (events/summary (graphs/event-store) C)))) "kept with its summary, past a restart")
+      (is (not (str/includes? (second (call "GET" "/api/graphs" :login bob)) "copy-of")) "and said to nobody")
+      (is (not-any? (fn [e] (str/includes? (pr-str e) "copy-of")) (:events (graphs/events-after C 0))))
+      (share! C carol :viewer)
+      (copy! carol C CC)
+      (testing "he may read the graph it was copied from, and so on along the chain"
+        (is (= #{D E C CC} (grow!)))
+        (is (= [nil nil] [(state bob C) (state carol CC)])))
+      (testing "that graph closed to him: the copy, and the copies of it, are given nothing newer; the others are"
+        (share! D bob nil)
+        (is (= #{D E} (grow!)))
+        (is (= [:cut-off :cut-off :cut-off] [(state bob C) (state carol CC) (state carol C)]) "its owner is told, and whoever else may open it")
+        (is (= [404 nil] [(first (op eve "synced" {:graph C})) (state eve C)]) "nobody else")
+        (is (nil? (state eve E)))
+        (testing "by no other door: a client's «latest», a copy of the copy, its file loaded as a new graph"
+          (access/grant! C "client:crm" :editor "x")
+          (let [[s t] (call "POST" "/api/patch" :token "tok-c" :body (json/write-str {:graph C :id (str (random-uuid)) :set {:ontology "latest"}}))]
+            (is (= 400 s) t))
+          (copy! bob C C2)
+          (is (= 422 (first (call "POST" "/api/graph/append" :login bob
+                                  :body {:graph (uniq "cut-file") :create true
+                                         :events (map-indexed (fn [i e] (assoc e :ev/id (str "f" i))) (:events (graphs/events-after C 0)))}))))
+          (is (= #{D E} (grow!)))
+          (is (not-any? (fn [g] (has? g :T2)) [C C2 CC]))
+          (is (= 200 (first (append-as bob C [[:node-set "p2" {:kind :Person :title "P2"}]]))) "it works on, as it stands")))
+      (testing "access come back — a role, a group, admin — and the copy, asked how it stands, catches up by itself; so does the next sync"
+        (is (= :cut-off (state bob C)))
+        (is (not (has? C :T2)) "asking brings nothing while he may not read it")
+        (share! O bob :viewer)
+        (is (= [nil true true] [(state bob C) (has? C :T2) (has? C :T3)]) "nobody changed the ontology since")
+        (let [asked (atom 0)]
+          (with-redefs [graphs/sync-later! (fn [_] (swap! asked inc))] (state bob C) (state alice D))
+          (is (= 0 @asked) "nothing is behind: no sync is asked for"))
+        (with-redefs [people/gone? (fn [id] (= id (login->id bob)))] (is (= #{D E} (grow!)) "one the directory says is gone reads nothing"))
+        (is (= #{D E C C2 CC} (grow!)))
+        (share! O bob nil)
+        (is (= #{D E} (grow!)))
+        (share! O "group:hr" :viewer)
+        (is (= #{D E} (grow!)))
+        (op bob "synced" {:graph C} "hr")
+        (is (= #{D E C C2 CC} (grow!)))
+        (op bob "synced" {:graph C} "clerk")
+        (is (= #{D E} (grow!)))
+        (op bob "synced" {:graph C} "Admin")
+        (is (= #{D E C C2 CC} (grow!)))
+        (op bob "synced" {:graph C} "clerk")
+        (is (= #{D E} (grow!))))
+      (testing "another owner who may read it does"
+        (access/grant! C (login->id alice) :owner "x")
+        (is (= #{D E C C2 CC} (grow!)))
+        (access/grant! C (login->id alice) nil "x"))
+      (testing "owned by a group: it, or any person who holds it"
+        (share! D bob :viewer) (copy! bob D G) (share! D bob nil)
+        (access/grant! G "group:team" :owner "x") (access/grant! G (login->id bob) nil "x")
+        (op eve "synced" {:graph E} "team")
+        (is (= #{D E} (grow!)))
+        (share! O eve :viewer)
+        (is (= #{D E G} (grow!)))
+        (op eve "synced" {:graph E} "clerk")
+        (is (= #{D E} (grow!)) "no longer of the team")
+        (share! O "group:team" :viewer)
+        (is (= #{D E G} (grow!)))
+        (share! O "group:team" nil))
+      (testing "owned by a client: while the configuration has it"
+        (share! D bob :viewer) (copy! bob D K) (share! D bob nil)
+        (access/grant! K "client:crm" :owner "x") (access/grant! K (login->id bob) nil "x")
+        (is (= #{D E} (grow!)))
+        (share! O "client:crm" :viewer)
+        (is (= #{D E K} (grow!)))
+        (with-redefs [access/clients (constantly [])] (is (= #{D E} (grow!))))
+        (share! O "client:crm" nil))
+      (testing "the graph it was copied from is open to him again, but on another ontology now: nothing of the old one"
+        (share! D bob :viewer)
+        (is (= #{D E C C2 CC} (grow!)))
+        (is (= 200 (first (append-as alice D [(fold/ontology-copy-op (:kg (graphs/kg-of O2)) O2 "v")]))))
+        (is (= #{E} (grow!)))
+        (is (= :cut-off (state bob C))))
+      (testing "sign-in off: every copy follows, as ever"
+        (with-redefs [access/on? (constantly false)]
+          (is (not (graphs/cut-off? C))))))
+   {:new-graph-access :none} {:api {:clients {"crm" "tok-c"}}}))
+
+;; who may read a graph is asked before its lock, or two writes wait for each other for good
+(deftest a-copys-owners-are-asked-under-no-lock
+  (signed-in
+   #(let [O (uniq "lock-model") D (uniq "lock-data") C (uniq "lock-copy") alice "alice@acme.com" bob "bob@acme.com" held (atom #{}) asked (atom 0) reads access/owner-reads?]
+      (private! O alice [:graph-set {:ontology "ontology" :title "HR"}] [:node-set "Person" {:title "Person"}])
+      (private! D alice [:graph-set {:ontology O :title "HR data"}])
+      (access/grant! D (login->id bob) :viewer (login->id alice))
+      (is (= 200 (first (call "POST" "/api/graph/copy" :login bob :body {:graph D :to C}))))
+      (with-redefs [access/owner-reads? (fn [& as] (swap! asked inc) (doseq [g [O D C]] (when (Thread/holdsLock (#'graphs/lock-of g)) (swap! held conj g))) (apply reads as))]
+        (is (= 200 (first (append-as alice O [[:node-set "Fee" {:title "Fee"}]]))))
+        (is (graphs/sync-settled! 10000))
+        (call "POST" "/api/graph/synced" :login bob :body {:graph C}))
+      (is (pos? @asked))
+      (is (= #{} @held)))
+   {:new-graph-access :none}))
+
+;; each copy's owner was asked of the directory before the first graph was synced: one that hung
+;; kept every graph on the ontology waiting for minutes (2026-12-26)
+(deftest a-directory-that-hangs-keeps-no-other-graph-waiting
+  (with-redefs [directory/lookup (constantly {:error "no answer"})]
+    (signed-in
+     #(let [O (uniq "dir-model") D (uniq "dir-data") E (uniq "dir-z") alice "alice@acme.com" people ["bob@acme.com" "carol@acme.com"]
+            copies (into {} (map (fn [p] [(login->id p) (uniq "dir-copy")])) people)
+            have (fn [t] (into #{} (filter (fn [g] (some (fn [x] (= t (:id x))) (get-in (graphs/heads g) [:profile :node-types])))) (into [D E] (vals copies))))
+            ;; the ontology gains type `t`, nobody looked up yet → [who the sync asked of, the graphs that had `t` by then]
+            grow! (fn [t] (let [seen (atom [])]
+                            (reset! @#'people/looked-up {})
+                            (with-redefs [directory/lookup (fn [_ p] (when (not= (login->id alice) (:id p)) (swap! seen conj [(:id p) (have t)])) {:error "no answer"})]
+                              (is (= 200 (first (append-as alice O [[:node-set (name t) {:title (name t)}]]))))
+                              (is (graphs/sync-settled! 10000)))
+                            @seen))]
+        (private! O alice [:graph-set {:ontology "ontology" :title "HR"}] [:node-set "Person" {:title "Person"}])
+        (doseq [g [D E]] (private! g alice [:graph-set {:ontology O :title "HR data"}]))
+        (doseq [p people]
+          (access/grant! D (login->id p) :viewer "x")
+          (is (= 200 (first (call "POST" "/api/graph/copy" :login p :body {:graph D :to (get copies (login->id p))})))))
+        (testing "the graphs that are no copies first, then each copy as soon as its own owner is answered for"
+          (let [[[a had-a] [b had-b] :as seen] (grow! :T1)]
+            (is (= (set (keys copies)) (set (map first seen))))
+            (is (= 2 (count seen)))
+            (is (= #{D E} had-a))
+            (is (= #{D E (copies a)} had-b))
+            (is (= (into #{D E} (vals copies)) (have :T1)))))
+        (testing "an ontology open to everyone: nobody is asked for"
+          (access/grant! O "*" :viewer "x")
+          (is (= [] (grow! :T2)))
+          (is (= (into #{D E} (vals copies)) (have :T2)))))
+     {:new-graph-access :none :directory {:source "scim"}})))
 
 ;; two requests of one person make the same graph at once (two tabs, a resend): the second
 ;; asked «may they?» twice and got two answers — a refusal with nothing to say, an exception

@@ -92,6 +92,18 @@
                             ;; a VALUE TYPE's alone (Flow slice 7): the value is the reference an add-on's edge returns for an uploaded file
                             :upload})
 
+(def ^:private type-decl-names
+  (into #{} (map name) (remove #{:id :label :color :icon :description} (keep #(when (vector? %) (first %)) profile/node-type-schema))))
+(def ^:private value-type-decl-names (into #{"base"} (map name) decl-keys))
+
+(defn decl-name?
+  "Is property `k` of an ontology graph's node of `kind` a DECLARATION: what the
+   profile reads of a type (`profile/node-type-schema`; its id, words and look
+   are no properties), of a value type its `base` and `decl-keys`? Any other is
+   the node's own — a type's «description» or «min» too."
+  [kind k]
+  (contains? (if (= :value-type kind) value-type-decl-names type-decl-names) k))
+
 ;; --- JSON in: property names as sent ------------------------------------------------
 
 (defn key-name

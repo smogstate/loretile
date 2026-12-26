@@ -608,7 +608,8 @@
    :nodes :courses} — :nodes as its projection counts them (absent before a
    graph is first projected: rows are built when first read); :courses
    [{:id :title :targets}] its published courses, when it has any (the
-   learner's catalog lists them before a graph is opened)."
+   learner's catalog lists them before a graph is opened). What a copy was
+   copied from is not said: who views the copy need not view that."
   []
   (let [st (event-store)
         counts (proj/concept-counts @db)
@@ -620,7 +621,7 @@
                :let [g (listed st gid)
                      n (get counts gid)
                      cs (get courses gid)]]
-           (cond-> (assoc (update (:meta g) :title #(some-> % str)) :seq (:seq g))   ; an old title may be no text: every list sorts by it
+           (cond-> (assoc (update (dissoc (:meta g) :copy-of) :title #(some-> % str)) :seq (:seq g))   ; an old title may be no text: every list sorts by it
              n (assoc :nodes n) cs (assoc :courses cs))))))
 
 ;; --- changesets (wiki/Changesets.md) ---------------------------------------------
@@ -888,7 +889,8 @@
 
 (def ^:dynamic *carrying*
   "True while a write carries ANOTHER graph's content over as it stands — a
-   copy (`copy!`), a pinned graph made from a release, a release imported
+   copy (`copy!`: the id of the graph copied, which the new one's summary
+   keeps as :copy-of — `cut-off?`), a pinned graph made from a release, a release imported
    (versions/create-pinned!, import!): the writers that may set or unset
    `:pinned-ontology`, and — a copy and create-pinned only, from a graph the
    caller views (access/refusal) — name another graph's vault references (the
@@ -1188,7 +1190,7 @@
               ;; a reference is bound to its graph: another graph's only as a copy carries it
               foreign (when (and (seq fresh) (not vault-refusal)) (foreign-refs gid fresh))
               n (inc (:seq g))
-              meta (when (seq fresh) (meta-of (:meta g) fresh))
+              meta (when (seq fresh) (meta-of (cond-> (:meta g) (and (string? *carrying*) (zero? (:seq g))) (assoc :copy-of *carrying*)) fresh))
               no-ontology (unseen fresh #(and (hidden %) (not= % (get-in g [:meta :ontology])) (not (and (= % own) (zero? (:seq g))))))
               ;; a new graph's first batch: its owner's grant in the same transaction
               hook (when (and *on-create* (zero? (:seq g))) *on-create*)
@@ -1283,9 +1285,10 @@
             last-ev (when (seq props) {:ev/id (str (random-uuid)) :ev/ns to :ev/actor (or actor "copy") :ev/ts now :ev/recorded now
                                        :ev/type :change :ops [[:graph-set props]]})]
         ;; the log as written: nothing is filled in (`*carrying*`), what an include wrote passes
-        ;; again (fold/*including*); a copy stands on its source's ontology, whoever makes it
+        ;; again (fold/*including*); a copy stands on its source's ontology, whoever makes it — and
+        ;; is given that one's changes while its owners may read them (`cut-off?`)
         (loop [[c & more] (copy-chunks (cond-> (mapv #(assoc (schema/timed %) :ev/ns to) evs) last-ev (conj last-ev)) on) after 0 first? true]
-          (let [r (binding [fold/*including* true *carrying* true *views?* #(or (= on %) (views? %))] (append! to c after nil first?))]
+          (let [r (binding [fold/*including* true *carrying* gid *views?* #(or (= on %) (views? %))] (append! to c after nil first?))]
             (cond
               (:error r) r
               more (recur more (:seq r) false)
@@ -1324,15 +1327,46 @@
                     gid oid (str version) (pr-str (select-keys problem [:error :detail])) (System/currentTimeMillis))
         (proj/exec! d "DELETE FROM sync_refusals WHERE graph=?" gid)))))
 
+(declare cut-off?)
+
+(defn- given?
+  "Is the graph of summary `g` given each newer copy of ontology graph `oid`
+   (`data-graphs-of`)?"
+  [oid {:keys [id ontology pinned]}]
+  (and (= oid ontology) (not= oid id) (not (demo? id)) (not pinned) (not (cut-off? id))))
+
+(defn cut-off?
+  "Is `gid` a COPY (`copy!`) that is given its ontology's changes no more: none
+   of its owners may read the ontology, nor the graph it was copied from while
+   that one is given them itself (2026-12-26: whoever lost all access went on
+   reading each newer version in a copy made before)? Never with sign-in off,
+   nor of a graph that does not say it was copied — any other, a copy made
+   before this was kept. Access come back, the next sync brings it all
+   (`catch-up!`).
+   Asks who may view a graph: never under a graph's lock."
+  [gid]
+  (let [summary #(:meta (listed (event-store) %))
+        {oid :ontology from :copy-of} (summary gid)
+        read? (fn [g] ((requiring-resolve 'loretile.server.access/owner-reads?) gid g))]   ; access.clj requires this ns
+    (boolean (and from (schema/graph-id? oid) (not (read? oid))
+                  (not (and (given? oid (summary from)) (read? from)))))))
+
+(defn- given-graphs
+  "`data-graphs-of`, each graph judged only when it is reached (reduce it) and
+   the copies last: their owners may be asked of a directory that hangs, and
+   the others do not wait for it."
+  [oid]
+  (let [{copies true others false} (group-by #(some? (:copy-of (:meta (listed (event-store) (:id %))))) (list-graphs))]
+    (eduction (filter #(given? oid %)) (map :id) (concat others copies))))
+
 (defn data-graphs-of
   "The data graphs on ontology graph `oid` the server gives its copy: by the
    list (`meta-of`'s :ontology), never a demo original or a shipped pack —
    read-only, seeded with their model's copy — nor a PINNED graph (E20): it
-   keeps the copy of the published version it was made with."
+   keeps the copy of the published version it was made with — nor a copy whose
+   owners may not read it any more (`cut-off?`)."
   [oid]
-  (vec (for [g (list-graphs) :let [id (:id g)]
-             :when (and (= oid (:ontology g)) (not= oid id) (not (demo? id)) (not (:pinned g)))]
-         id)))
+  (into [] (given-graphs oid)))
 
 (defn sync-one!
   "Give data graph `gid` copy op `op` of ontology `oid` (version `version`),
@@ -1364,9 +1398,10 @@
       (when (:ontology-graph? kg)
         (when-let [op (fold/ontology-copy-op kg oid last-id)]
           (let [plan (fold/rename-plan (fold/relation-renames kg) op)]
-            (doseq [d (data-graphs-of oid)]
-              (try (sync-one! d oid last-id op plan)
-                   (catch Throwable e (log "ontology sync of" d "from" oid "failed:" (ex-message e)))))))))
+            (run! (fn [d]
+                    (try (sync-one! d oid last-id op plan)
+                         (catch Throwable e (log "ontology sync of" d "from" oid "failed:" (ex-message e)))))
+                  (given-graphs oid))))))
     (catch Throwable e (log "ontology sync from" oid "failed:" (ex-message e)))))
 
 (defn sync-later!
@@ -1375,6 +1410,17 @@
   [oid]
   (when-not (contains? (first (swap-vals! sync-queued conj oid)) oid)
     (.submit ^java.util.concurrent.ExecutorService @syncer ^Runnable #(sync-data-graphs! oid))))
+
+(defn catch-up!
+  "Queue the sync of copy `gid`'s ontology when `gid` is behind it: it was
+   `cut-off?`, access came back since, and the ontology may never change
+   again. Not for a version `gid` refused."
+  [gid]
+  (let [{oid :ontology :as g} (:meta (listed (event-store) gid))]
+    (when (and (:copy-of g) (schema/graph-id? oid) (given? oid g))
+      (when-let [at (if-readable #(:last-id (read-graph oid (fn [d _] (proj/head d oid)))))]
+        (when-not (some #{at} [(get-in (heads gid) [:ontology :version]) (:version (sync-refusal gid))])
+          (sync-later! oid))))))
 
 (defn sync-settled!
   "Wait (at most `ms`) until every sync queued before now has run. true when it has."

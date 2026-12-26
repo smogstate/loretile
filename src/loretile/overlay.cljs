@@ -11,7 +11,8 @@
    to what opened it, and it lies in the top layer — over the map, the menus
    and the notices, which are seen through its shade but not reached: an error
    of what a dialog does is said inside it."
-  (:require [reagent.core :as r]))
+  (:require [loretile.final :as final]
+            [reagent.core :as r]))
 
 (defonce ^:private menu (r/atom nil))   ; the open menu: {:key k :btn its button}
 
@@ -63,8 +64,9 @@
           (when-not (.querySelector d "[autofocus]")
             (some-> (.querySelector d "input:not([type=hidden]):not([type=file]), select, textarea") (.setAttribute "autofocus" "")))
           (.showModal d)))
-      ;; closed before it leaves the page: that is what gives the focus back
-      :component-will-unmount (fn [_] (reset! gone? true) (.close ^js @el))
+      ;; closed before it leaves the page: that is what gives the focus back — maybe to a button
+      ;; that decides something, and the Enter that closed it may be a double one (loretile.final)
+      :component-will-unmount (fn [_] (reset! gone? true) (.close ^js @el) (final/rest!))
       :reagent-render
       (fn [{:keys [label labelledby on-close] :as opts} & content]
         ;; a file field inside sends a `cancel` of its own up here: only the dialog's counts

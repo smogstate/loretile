@@ -118,6 +118,11 @@
   ;; seeded of each — its hash — so an unedited one follows a new release, an
   ;; edited one is left alone and a deleted one stays gone (this row its tombstone)
   (exec! db "CREATE TABLE IF NOT EXISTS shipped_filters (id TEXT PRIMARY KEY, scope TEXT, hash TEXT)")
+  ;; the graph a filter was saved on: who may view it has the filter (access/filter-right) —
+  ;; a column a file made before gains, empty but for the shipped ones: their ontology, everyone's
+  (when (empty? (rows db "SELECT 1 FROM pragma_table_info('filters') WHERE name='graph'"))
+    (exec! db "ALTER TABLE filters ADD COLUMN graph TEXT")
+    (exec! db "UPDATE filters SET graph=scope WHERE id IN (SELECT id FROM shipped_filters)"))
   ;; watches (loretile.server.watches): a person watching a saved view or a
   ;; question — what it showed when last checked and up to which event; gone with the graph
   (exec! db "CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, graph TEXT, kind TEXT, ref TEXT, owner TEXT, owner_name TEXT,

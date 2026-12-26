@@ -2475,6 +2475,13 @@ its processes and roles.'''@en .
     (is (= #{:min-above-max} (kinds (prof {:types {:T {:implements [:V] :fields {"version" {"max" 0}}}} :ifaces {:V versioned}})))
         "min above max only once narrowed: kept while written, refused at a copy")))
 
+(deftest a-types-free-properties-are-no-declarations
+  (is (= ["Owner" "base" "min" "example" "description"]
+         (remove #(typing/decl-name? nil %) ["Owner" "fields" "implements" "identity" "record" "copy" "wizard" "base" "min" "example" "description"]))
+      "what an entry shows of its type (#25) is what nobody declared")
+  (is (= ["Owner" "wizard"]
+         (remove #(typing/decl-name? :value-type %) ["Owner" "base" "min" "pattern" "enum" "labels" "upload" "example" "description" "wizard"]))))
+
 (deftest a-declaration-holds-of-itself
   (let [k #(kinds (prof {:types {:T {:fields {"x" %}}}}))
         draft #(set (map :error (typing/draft-problems (prof {:types {:T {:fields {"x" %}}}}))))]

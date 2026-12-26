@@ -15,7 +15,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const { fakeS3 } = require('./lib/fake-s3');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
@@ -136,7 +136,7 @@ async function scenario(browser, label, opts, s3) {
     check((await getFile(other, 'sha256/' + bigSha)).status === 404, `${label} 2. another browser, the same author id: 404`);
 
     // 3. the run: its Document holds the reference, the text read from the store
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     const gid = await until(() => page.evaluate(() => cljs.core.get(loretile.chat.run.state, cljs.core.keyword('session'))), 10000);
     const done = await until(async () => /готово/.test(await text(page, '.run-card .run-line')), 120000);
     check(done, `${label} 3. the run is done [${await text(page, '.run-card .run-line')}]`);

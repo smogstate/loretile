@@ -103,6 +103,16 @@ const pickKind = async (page, v) => { await page.click(`input.new-graph-kind[val
       check(/:included-from \{:graph "urn:loretile:pack:fibo-credit"\}/.test(olog) && olog.includes('"fibo/Loan"'), 'its FIBO types are included declarations');
       await page.close();
 
+      // a graph on the pack itself, from its own ontology page: no choice of the form lists it, yet it is made
+      const pk = await session(browser, app.base, true);
+      await pk.goto(app.base + '#/g/' + encodeURIComponent('urn:loretile:pack:fibo-credit'), { waitUntil: 'networkidle0' }); await sleep(800);
+      await pk.evaluate(() => { location.hash = '#/ontology'; }); await pk.waitForSelector('.new-graph-from-ontology', { timeout: 15000 });
+      await pk.click('.new-graph-from-ontology'); await pk.waitForSelector('dialog .new-graph-create', { timeout: 15000 });
+      await pk.type('dialog .new-graph-title', 'On FIBO'); await pk.click('dialog .new-graph-create');
+      const on = await pk.waitForFunction(() => /:on-fibo$/.test(cljs.core.deref(loretile.store.current)), { timeout: 15000 }).then(() => pk.evaluate(() => loretileLog(cljs.core.deref(loretile.store.current))), () => '');
+      check(on.includes(':ontology "urn:loretile:pack:fibo-credit"'), 'a graph on the pack from its ontology page');
+      await pk.close();
+
       // the interview
       const p = await session(browser, app.base, true);
       await p.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await sleep(500);

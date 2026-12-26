@@ -18,7 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp, liveEval, liveAll } = require('./lib/app');
+const { startApp, live, liveEval, liveAll } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -99,7 +99,7 @@ async function until(f, ms = 30000) { for (let i = 0; i < ms / 200; i++) { const
 async function readOnServer(page, ...files) {
   await (await page.$('.composer input[type=file]')).uploadFile(...files);
   const est = await until(async () => { const t = await text(page, '.run-estimate .run-line'); return t && t; }, 10000);
-  await page.click('.run-estimate .run-go');
+  await live(page, '.run-estimate .run-go');
   return est || '';
 }
 
@@ -129,7 +129,7 @@ async function slashSessions(page) {
     check(/частей 2, около [\d\s]+ единиц текста/.test(est || ''), '1. asked first: parts and units of text [' + est + ']');
     check(await page.$('.run-estimate .run-go') !== null && await page.$('.run-estimate .run-cancel') !== null, '1. Read and Cancel');
     check(seen.length === 0 && await page.$('.run-card .run-stop') === null, '1. nothing read before Read');
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     const card = await until(() => page.$('.run-card .run-stop'));
     check(card !== null, '1. two documents start a run on the server: its card in the sitting');
     check(/из 2/.test(await until(async () => { const t = await text(page, '.run-card .run-line'); return /из 2/.test(t) && t; }, 10000) || ''),

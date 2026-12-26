@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp, liveEval } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -116,7 +116,7 @@ async function typeTurn(page, words, same) {
     // 1. a server reading; a card accepted; the session KEPT
     await (await page.$('.composer input[type=file]')).uploadFile(A, B);
     await until(() => page.$('.run-estimate .run-go'), 10000);
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     const cards = await until(async () => { const n = await page.$$('.card-passages'); return n.length >= 2 && n; }, 30000);
     check(cards && cards.length === 2, `1. the reading's candidates as cards (${cards ? cards.length : 0})`);
     await liveEval(page, () => [...document.querySelectorAll('.card')].find((c) => /Скоринг/.test(c.textContent)).querySelector('button.primary').click());
@@ -199,15 +199,15 @@ async function typeTurn(page, words, same) {
 
     // 2d. memory never holds a turn up: the server not answering in 2 s, the turn goes without it
     await page.setRequestInterception(true);
+    let asked = 0;   // timed from here: how long the typing takes is the machine's affair
     const held = (req) => {
-      if (req.url().includes('api/session') && /:op "memory"/.test(req.postData() || '')) setTimeout(() => req.continue().catch(() => {}), 6000);
+      if (req.url().includes('api/session') && /:op "memory"/.test(req.postData() || '')) { asked = asked || Date.now(); setTimeout(() => req.continue().catch(() => {}), 6000); }
       else req.continue().catch(() => {});
     };
     page.on('request', held);
-    const t0 = Date.now();
     const late = await typeTurn(page, 'Что у нас с оценкой заёмщиков?');
-    const took = Date.now() - t0;
-    check(late.length > 0 && took < 5500 && !/ПАМЯТЬ/.test(late[0].all), `2d. a slow memory read: the turn went without it after ~2 s (${took} ms)`);
+    const took = Date.now() - asked;
+    check(late.length > 0 && asked && took < 4000 && !/ПАМЯТЬ/.test(late[0].all), `2d. a slow memory read: the turn went without it after ~2 s (${took} ms)`);
     await sleep(4500);
     check(await page.$('.msg-memory') === null, '2d. …and the late answer is not added to the sitting');
     page.off('request', held);
@@ -277,7 +277,7 @@ async function typeTurn(page, words, same) {
     fs.writeFileSync(C, 'Залоги.\nТермин: Ипотека — залог недвижимости\n'); fs.writeFileSync(D, 'Правила.\nТермин: Поручительство — обязательство третьего лица\n');
     await (await page.$('.composer input[type=file]')).uploadFile(C, D);
     await until(() => page.$('.run-estimate .run-go'), 10000);
-    await page.click('.run-estimate .run-go');
+    await live(page, '.run-estimate .run-go');
     await until(() => page.$('.run-card .run-trajectory'), 10000);
     await page.click('.run-card .run-trajectory');
     const tree = await until(() => page.$('.traj-tree [data-row="memory"]'), 10000);

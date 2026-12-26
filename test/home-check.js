@@ -11,7 +11,7 @@
 // Usage: node test/home-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> saves screenshots there.
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -174,7 +174,7 @@ const ONT = 'urn:test:home:services', DATA = 'urn:test:home:fleet';
     await page.waitForFunction(() => /^2$/.test((document.querySelector('.card-tile .tile-number') || {}).textContent || ''), { timeout: 10000 }).catch(() => {});
     check((await text('.card-tile .tile-number')) === '2', 'the query edited on the card: the preview reruns, now a number');
     await shot('home-card-edited');
-    await page.click('.tile-card-add');
+    await live(page, '.tile-card-add');
     await page.waitForFunction(() => !document.querySelector('.card-tile'), { timeout: 10000 }).catch(() => {});
     check(/на Главной/.test(await text('.msgs')), 'added: the chat says where it went');
     await home();

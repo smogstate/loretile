@@ -18,6 +18,7 @@
             [loretile.fold :as fold]
             [loretile.fields :as fields]
             [loretile.filters :as filters]
+            [loretile.final :as final]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.ops :as ops]
             [loretile.profile :as profile]
@@ -282,7 +283,7 @@
                                :else (t :ui/act-confirm {"{n}" (:n confirm)}))]
                   (if (:changed confirm)
                     [:button.primary.act-apply {:on-click #(prepare! picked error-text)} (t :ui/act-apply {"{n}" (:n confirm)})]
-                    [:button.primary.act-do {:on-click #(write! picked error-text)} (t :ui/act-do)])
+                    [final/button :button.primary.act-do {:on-click #(write! picked error-text)} (t :ui/act-do)])
                   [:button.act-back {:on-click #(swap! act-open dissoc :confirm)} (t :ui/fx-cancel)]]
          ;; absent until the form says what to do, and the view has nodes
          (and ready? (pos? n)) [:button.primary.act-apply {:on-click #(prepare! picked error-text)} (t :ui/act-apply {"{n}" n})])])))

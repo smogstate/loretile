@@ -84,6 +84,12 @@
   (when-let [[id iss sub n e g oid f l] (first (q "SELECT id, issuer, sub, name, email, groups, oid, first_seen, last_seen FROM people WHERE id=?" (str id)))]
     {:id id :issuer iss :sub sub :name n :email e :groups (some-> g json/read-str) :oid oid :first-seen f :last-seen l}))
 
+(defn holding
+  "Everyone known here who held role `r` at their last sign-in: [{:id :roles}]."
+  [r]
+  (vec (for [[id g] (q "SELECT p.id, p.groups FROM people p, json_each(p.groups) j WHERE j.value=? ORDER BY p.id" (str r))]
+         {:id id :roles (json/read-str g)})))
+
 (defonce ^:private looked-up (atom {}))   ; id → {:at ms :groups} — the directory's answers
 
 ;; --- the ACTIVE ROLE (wiki/Sign-In.md § 3c) ---------------------------------------------
@@ -129,8 +135,10 @@
           (let [r (directory/lookup cfg p)
                 g (cond (:groups r) (vec (:groups r))
                         (:not-found r) []
+                        (:unasked r) (:groups p)
                         :else (do (log "directory: roles as of the last sign-in —" (:error r)) (:groups p)))]
-            (swap! looked-up assoc (:id p) {:at now :groups g :gone (boolean (:not-found r))})
+            ;; not asked: no answer to keep — asked as soon as the directory is
+            (when-not (:unasked r) (swap! looked-up assoc (:id p) {:at now :groups g :gone (boolean (:not-found r))}))
             g))))))
 
 (defn directory? "Are roles read from the IdP's directory ([:auth :directory :source])?" []

@@ -146,6 +146,25 @@
         (binding [directory/*env* {"T" "x"}]
           (with-config {:auth {:directory {:source "scim" :url "http://127.0.0.1:1/scim" :token-ref "env:T" :cache-s 0}}}
             (is (= ["old-group"] (people/roles-of olga))))))
+      ;; every person asked about waited ten seconds, one after another (2026-12-26)
+      (testing "one that does not answer is asked about nobody else for half a minute; then again, and what it was not asked is not kept"
+        (reset! status 200)
+        (binding [directory/*env* {"SCIM_TOKEN" "scim-tok"}]
+          (let [hang (java.net.ServerSocket. 0) asked (atom 0) silent @#'directory/silent real @#'directory/send!
+                cfg (assoc cfg :url (str "http://127.0.0.1:" (.getLocalPort hang) "/") :cache-s 0)]
+            (.close hang)
+            (with-redefs [directory/send! (fn [req] (swap! asked inc) (real req))]
+              (with-config {:auth {:directory cfg}}
+                (is (= ["old-group"] (people/roles-of olga)))
+                (dotimes [_ 3] (is (= ["old-group"] (people/roles-of nobody))))
+                (is (= 1 @asked))
+                (swap! silent assoc 1 0)
+                (people/roles-of nobody)
+                (is (= 2 @asked)))
+              (testing "another address is asked at once"
+                (with-config {:auth {:directory (assoc cfg :url (str (url-of s) "scim/v2") :cache-s 300)}}
+                  (swap! @#'people/looked-up dissoc olga)
+                  (is (= ["credit-officer" "staff"] (people/roles-of olga)))))))))
       (testing "the settings: env names, closed values"
         (is (= "scim" (get-in (config/build {} {"AUTH_DIRECTORY_SOURCE" "scim" "AUTH_DIRECTORY_CACHE_S" "60"}) [:auth :directory :source])))
         (is (= 60 (get-in (config/build {} {"AUTH_DIRECTORY_CACHE_S" "60"}) [:auth :directory :cache-s])))

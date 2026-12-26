@@ -1,8 +1,9 @@
 (ns loretile.filters
   "Saved filters (wiki/Views.md § Filters): a named condition in the filter
    language (loretile.filter), kept on the server under the open graph's
-   ONTOLOGY (`POST /api/graph/filters | filter-save | filter-delete`) and
-   listed under the map's Filter button. Written by hand in `editor` — the
+   ONTOLOGY (`POST /api/graph/filters | filter-save | filter-delete`), seen by
+   who may open the graph it was saved on, and listed under the map's Filter
+   button. Written by hand in `editor` — the
    text coloured as it is typed and checked against the ontology at every
    keystroke — or proposed by the assistant as a card (`card`), which the
    person edits, applies or saves. Nothing is saved that the ontology does
@@ -14,6 +15,7 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.chat :as chat]
+            [loretile.final :as final]
             [loretile.fold :as fold]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
@@ -201,17 +203,18 @@
         ;; absence, never disabled: what cannot act is not shown
         (when ok? [:button.fx-apply {:on-click #(apply! @text)} (t :ui/fx-apply)])
         (when (and ok? (not (str/blank? @title)))
-          [:button.primary.fx-save {:disabled @busy
-                                    :on-click #(do (reset! busy true)
-                                                   (-> (save! (assoc (select-keys f [:id]) :title (str/trim @title) :text (str/trim @text)))
-                                                       (p/then (fn [saved] (done saved)))
-                                                       (p/catch (fn [e] (reset! err (ex-message e))))
-                                                       (p/finally (fn [] (reset! busy false)))))}
+          [final/button :button.primary.fx-save
+           {:disabled @busy
+            :on-click #(do (reset! busy true)
+                           (-> (save! (assoc (select-keys f [:id]) :title (str/trim @title) :text (str/trim @text)))
+                               (p/then (fn [saved] (done saved)))
+                               (p/catch (fn [e] (reset! err (ex-message e))))
+                               (p/finally (fn [] (reset! busy false)))))}
            (or save-label (t :ui/fx-save))])
-        [:button.fx-cancel {:on-click #(done nil)} (t :ui/fx-cancel)]]
+        [final/button :button.fx-cancel {:on-click #(done nil)} (t :ui/fx-cancel)]]
        ;; Save appears with a name: say so, rather than leave it to be guessed
        (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])
-       ;; … and who sees it once saved: filters are the ontology's, not the graph's
+       ;; … and who sees it once saved: on every graph of the ontology, who may open the one it was saved on
        (when ok? [:p.muted.fx-shared (t :ui/fx-shared)])])))
 
 (defonce pin-hook (atom nil))   ; (fn [filter]) → a promise of nil | why not — «Pin to Home» on a saved filter (loretile.home sets it)
@@ -306,7 +309,7 @@
                 (when (= (:id f) asked)
                   [:div.fx-confirm {:role "group" :aria-label (t :ui/fx-delete-ask)}
                    [:span (t :ui/fx-delete-ask)]
-                   [:button.danger.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete)]
+                   [final/button :button.danger.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete)]
                    [:button.fx-delete-no {:on-click #(reset! deleting nil)} (t :ui/fx-cancel)]])
                 (when (and pin! (= (:id f) naming))
                   [name-ask (:title f) #(pin! (assoc f :title %)) #(reset! pinning nil)])

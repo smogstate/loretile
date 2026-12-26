@@ -12,7 +12,8 @@
 
    `lookup` → {:groups [..]} | {:not-found true} (SCIM: also a user
    `active: false`) | {:error reason}: the reason
-   names what failed (a status, a parse), never the person or a secret.
+   names what failed (a status, a parse), never the person or a secret |
+   {:unasked true}: it did not answer a moment ago.
    Caching and the fallback are people/roles-of's."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
@@ -99,13 +100,23 @@
           (false? (get (first rs) "active")) {:not-found true}
           :else {:groups (vec (keep #(get % "display") (get (first rs) "groups")))})))))
 
+(def ^:private pause-ms "Nobody is asked of a directory for this long after it did not answer." 30000)
+(defonce ^:private silent (atom nil))   ; [its cfg, the end of that pause (epoch ms)]
+
 (defn lookup
   "Person `person` ({:sub :email}) in directory `cfg` ([:auth :directory]) →
-   {:groups} | {:not-found true} | {:error reason}."
+   {:groups} | {:not-found true} | {:error reason}. One that does not ANSWER (a
+   timeout, no connection) is left alone for `pause-ms`: {:unasked true} at once,
+   or everyone asked about would cost their caller ten seconds more."
   [cfg person]
-  (try
-    (case (:source cfg)
-      "cognito" (cognito cfg person)
-      "scim" (scim cfg person)
-      {:error (str "unknown source " (pr-str (:source cfg)))})
-    (catch Exception e {:error (str (:source cfg) ": " (.getSimpleName (class e)))})))
+  (let [now (System/currentTimeMillis) [c until] @silent]
+    (if (and (= c cfg) (< now until))
+      {:unasked true}
+      (try
+        (case (:source cfg)
+          "cognito" (cognito cfg person)
+          "scim" (scim cfg person)
+          {:error (str "unknown source " (pr-str (:source cfg)))})
+        (catch Exception e
+          (when (instance? java.io.IOException e) (reset! silent [cfg (+ (System/currentTimeMillis) pause-ms)]))
+          {:error (str (:source cfg) ": " (.getSimpleName (class e)))})))))

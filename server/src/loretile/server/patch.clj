@@ -81,12 +81,12 @@
    (`fold/ontology-copy-op` at that graph's head) — judged on the data as a
    migration: a type the model lacks (the patch's nodes retype them), a
    field newly required that nodes lack is refused, naming them — or
-   {:error …}: one the writer may not view, unless the graph is on it, is not
-   on this server."
+   {:error …}: one the writer may not view, unless the graph is on it (and is
+   given its changes: graphs/cut-off?), is not on this server."
   [gid to]
   (let [on (when (schema/graph-id? gid) (get-in (graphs/heads gid) [:graph :ontology]))
         oid (if (= "latest" to) on to)
-        o (when (schema/graph-id? oid) (if (= oid on) (graphs/kg-of oid) (graphs/viewed-kg oid)))]
+        o (when (schema/graph-id? oid) (if (and (= oid on) (not (graphs/cut-off? gid))) (graphs/kg-of oid) (graphs/viewed-kg oid)))]
     (cond
       (not (schema/graph-id? oid)) {:error (str gid " is on no ontology graph: nothing to update")}
       (nil? o) {:error (str "its ontology graph " oid " is not on this server")}

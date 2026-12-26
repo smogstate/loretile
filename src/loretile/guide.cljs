@@ -11,6 +11,7 @@
             [reagent.core :as r]
             [loretile.a2ui :as a2ui]
             [loretile.chat :as chat]
+            [loretile.final :as final]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.llm :as llm]
@@ -98,10 +99,11 @@
             [:div.card.card-action
              [:span.card-tag (t :chat/action-tag)]
              [:div.row
-              [:button.primary.action-do {:on-click (fn [_] (drop-card! c)
-                                                      (tools/run-action! {:kg (store/kg) :graph-id @store/current} (:data c)))}
+              [final/button :button.primary.action-do
+               {:on-click (fn [_] (drop-card! c)
+                            (tools/run-action! {:kg (store/kg) :graph-id @store/current} (:data c)))}
                (get-in c [:data :label])]
-              [:button.action-hide {:on-click #(drop-card! c)} (t :chat/action-hide)]]])])
+              [final/button :button.action-hide {:on-click #(drop-card! c)} (t :chat/action-hide)]]])])
        (if-not (llm/ready?)
          [:p.muted.locked (t :guide/nokey) " " [:a {:href "#/settings"} (t :ui/settings)]]
          [:div.composer
