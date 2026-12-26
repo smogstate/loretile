@@ -70,4 +70,5 @@ async function withoutDemos(browser) {
     if (errors.length) { console.error('SMOKE FAILED:\n' + errors.join('\n')); process.exit(1); }
     console.log('smoke OK (with and without demos)');
   } finally { await browser.close(); }
+  process.exit(0); // said, or test/lib/app.js takes it for a check that never ended
 })().catch((e) => { console.error('SMOKE FAILED: ' + e.message); process.exit(1); });

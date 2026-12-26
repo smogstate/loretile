@@ -8,24 +8,23 @@
 // reaches the graphs bound to it on the other.
 // Usage (dev or release bundle in public/): node test/sync-check.js
 require('./lib/tmp');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const { freePort, classpath } = require('./lib/app');
 const G = require('./lib/graphs');
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 8296;
-const BASE = `http://localhost:${PORT}/`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 (async () => {
+  const PORT = await freePort(), BASE = `http://localhost:${PORT}/`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-sync-'));
   fs.writeFileSync(path.join(dir, 'config.edn'), `{:server {:port ${PORT}} :app {:demos false}}`);
-  const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim();
-  const server = spawn('java', ['-cp', `${path.join(ROOT, 'server/src')}:${cp}`, 'clojure.main', '-m', 'loretile.server.main'], {
+  const server = spawn('java', ['-cp', classpath(), 'clojure.main', '-m', 'loretile.server.main'], {
     env: { ...process.env, LORETILE_CONFIG: 'file://' + path.join(dir, 'config.edn'),
            SERVER_PUBLIC_DIR: path.join(ROOT, 'public'), GRAPHS_URL: 'sqlite://' + path.join(dir, 'loretile.sqlite3') },
     stdio: ['ignore', 'ignore', 'inherit'],

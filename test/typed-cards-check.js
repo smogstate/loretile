@@ -46,10 +46,15 @@ const ONT = 'urn:test:cards:model', DATA = 'urn:test:cards:people';
     await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(300);
     const until = (f, ms = 8000, ...args) => page.waitForFunction(f, { timeout: ms }, ...args).then(() => true).catch(() => false);
-    const deck = (page, edn) => page.evaluate((s) => {
-      const put = cljs.core.reset_BANG_;
-      put(loretile.chat.graph, cljs.core.deref(loretile.store.current)); put(loretile.chat.cards, cljs.reader.read_string(s));
-    }, edn);
+    // these cards on the table — and drawn: those of the deck before them stand until the page's next frame
+    const deck = async (page, edn) => {
+      await page.evaluate((s) => {
+        const put = cljs.core.reset_BANG_;
+        put(loretile.chat.graph, cljs.core.deref(loretile.store.current)); put(loretile.chat.cards, cljs.reader.read_string(s));
+      }, edn);
+      await page.waitForFunction((titles) => { const bs = [...document.querySelectorAll('.cards .card-slot b')]; return bs.length && bs.every((b) => titles.includes(b.textContent)); },
+        { timeout: 15000 }, [...edn.matchAll(/:title "([^"]*)"/g)].map((m) => m[1]));
+    };
     const slot = (title) => `.cards .card-slot[data-t="${title}"]`;
     // the slots marked by their card's title, to be found again as the pile changes
     const mark = () => page.$$eval('.cards .card-slot', (cs) => cs.forEach((c) => { c.dataset.t = (c.querySelector('b') || {}).textContent; }));

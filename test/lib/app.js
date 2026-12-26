@@ -14,13 +14,34 @@ const running = new Set();
 process.once('exit', () => { for (const p of running) try { p.kill('SIGKILL'); } catch (_) {} });
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
 require('./tmp'); // after the line above: the servers stop first, then their folder goes
+process.exitCode = 1; // until the check itself says how it ended: one whose events run dry has not passed
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
+const dead = (p) => p.exitCode !== null || p.signalCode !== null; // killed (out of memory, a crash) it has no exit code
+const { setTimeout } = globalThis; // this file's own waits keep their length (`pressAt` measures by them)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// CHECK_SLOW=2: a machine about half as fast as the ones the checks' pauses were measured on (GitHub's) —
+// every pause and every time limit of the check is that much longer
+const SLOW = +process.env.CHECK_SLOW || 1;
+if (SLOW > 1) globalThis.setTimeout = Object.assign((f, ms, ...a) => setTimeout(f, ms * SLOW, ...a), setTimeout);
+
+// page.click as a person does it: the button is waited for (3 s), and pressed again when the page drew it
+// anew in that very moment — else the slower the machine, the more checks fail for having been too early
+{
+  const { Frame } = require('puppeteer-core');
+  const click = Frame.prototype.click;
+  Frame.prototype.click = async function (sel, ...a) {
+    await this.waitForSelector(sel, { timeout: 3000 }).then((h) => h && h.dispose(), () => {}); // none: click says so
+    for (let i = 0; ; i++) {
+      try { return await click.call(this, sel, ...a); } catch (e) { if (i > 4 || !/detached from document/.test(e.message)) throw e; await sleep(50); }
+    }
+  };
+}
 
 const freePort = () => new Promise((ok, no) => {
   const s = net.createServer();
@@ -53,8 +74,13 @@ if (SIGNED_IN) {
   };
 }
 
-let classpath;
-const cp = () => classpath || (classpath = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim());
+// the server's class path: its sources as they stand — or, in a run of every check, CHECK_SERVER: the
+// server that run compiled at its beginning (test/checks.js), its classes and jars and nothing else, as
+// in the image. The sources are NOT behind them: Clojure takes whichever file is newer, so a source
+// edited during the run, or checked out after the compile, would come in beside the others' classes.
+let cp;
+const classpath = () => cp || (cp = process.env.CHECK_SERVER ? ['classes', 'lib/*'].map((d) => path.join(process.env.CHECK_SERVER, d)).join(':')
+  : `${path.join(ROOT, 'server/src')}:${execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim()}`);
 
 // graph ids are URNs (schema/graph-id?); a check's short name is put under
 // urn:loretile:graph: — 'demo' → urn:loretile:graph:demo
@@ -169,7 +195,7 @@ async function startApp(opts = {}) {
   let log = '';
   let proc;
   const boot = async () => {
-  proc = spawn('java', ['--enable-native-access=ALL-UNNAMED', '-cp', `${path.join(ROOT, 'server/src')}:${cp()}`,
+  proc = spawn('java', ['--enable-native-access=ALL-UNNAMED', '-cp', classpath(),
                               'clojure.main', '-m', 'loretile.server.main'], {
     env: { ...process.env, LORETILE_CONFIG: 'file://' + path.join(dir, 'config.edn'),
            SERVER_PUBLIC_DIR: path.join(ROOT, 'public'), GRAPHS_URL: 'sqlite://' + path.join(dir, 'loretile.sqlite3'),
@@ -185,7 +211,7 @@ async function startApp(opts = {}) {
   p.stderr.on('data', (d) => { log += d; });
   for (let i = 0; ; i++) {
     if (await fetch(base + 'api/health').then((r) => r.ok, () => false)) break;
-    if (i > 480 || p.exitCode !== null) throw new Error('the server did not start:\n' + log);
+    if (i > 480 || dead(p)) throw new Error('the server did not start:\n' + log);
     await sleep(250);
   }
   };
@@ -206,7 +232,7 @@ async function startApp(opts = {}) {
     /** the server process (a check freezes it with SIGSTOP, thaws it with SIGCONT) */
     proc: () => proc,
     /** the server stopped — down, its database kept (`up` starts it again) */
-    async down() { if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); } },
+    async down() { if (!dead(proc)) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); } },
     /** the server started again over the same database, on the same port */
     up: boot,
     /** a graph on the server: its log (an EDN vector, as a string), posted as one batch */
@@ -232,7 +258,7 @@ async function startApp(opts = {}) {
     addonUrl: opts.addonUrl,
     async stop() {
       if (addon) addon.close();
-      if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); }
+      if (!dead(proc)) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); }
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
@@ -302,4 +328,4 @@ const pressAt = async (page, where, { at, hold = 80 } = {}) => {
   return at;
 };
 
-module.exports = { startApp, pressAt, rested, live, liveEval, liveAll, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };
+module.exports = { startApp, freePort, classpath, pressAt, rested, live, liveEval, liveAll, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };

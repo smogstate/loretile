@@ -6,6 +6,7 @@
 // Screens: the map; a node's popup scrolled to its foot, maximised and
 // minimised; the assistant with its composer, maximised; the filter panel; a
 // view's bar; the add dialog; the Graphs view scrolled to its last rows' «⋯».
+// And the page answers when changes reach the map hidden behind the maximised assistant.
 // (The Processes views: processes-check.) SHOTS=<dir> saves each screen there.
 // Usage: node test/notice-cover-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -34,6 +35,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     });
     await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
     await G.openSql(page, BASE); await app.loaded(page); await G.makeCopy(page);   // its duplicate: the popup offers its writes
+    const gid = await page.evaluate(() => cljs.core.deref(loretile.store.current));
     const set = (atom, v) => page.evaluate((a, v) => cljs.core.reset_BANG_(a.split('.').reduce((o, k) => o[k], window), cljs.core.keyword(v)), atom, v);
     const go = async (hash) => { await page.evaluate((h) => { location.hash = h; }, hash); await sleep(900); };
     const at = async (label, prepare) => {
@@ -58,6 +60,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       await set('loretile.ui.win_size', 'normal');
       await at(`${px} the assistant and its composer`, () => go('#/chat'));
       await at(`${px} the assistant maximised`, () => set('loretile.chat.size', 'max'));
+      // the map is behind it, 0 px wide: changes that come meanwhile draw it all the same
+      // (2026-12-26: at the second one the page froze for good)
+      for (const title of ['LIMIT 1', 'LIMIT 2']) {
+        const r = await fetch(BASE + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid, id: `${px} ${title}`, nodes: [{ id: 'limit', title }] }) });
+        if (!r.ok) throw new Error('patch: ' + r.status + ' ' + await r.text());
+        await page.evaluate((g) => { loretile.sync.sync_BANG_(g); }, gid); await sleep(700);
+      }
+      const drawn = await Promise.race([sleep(10000).then(() => 'the page is frozen'), page.evaluate(() => { const m = document.querySelector('svg.graph'); return m && { text: m.textContent.includes('LIMIT 2'), wide: m.clientWidth }; }).catch((e) => e.message)]);
+      // (a phone's assistant lies over the map, which keeps its width)
+      check(!!drawn && drawn.text === true && (mobile && w < 700 || drawn.wide === 0), `${px} the assistant maximised: two changes by somebody else reach the map behind it, the page answers (${JSON.stringify(drawn)})`);
+      if (drawn === 'the page is frozen') throw new Error(drawn);
       await set('loretile.chat.size', 'normal');
       await at(`${px} the filter panel`, async () => { await go('#/'); await page.click('.nav-filter'); await sleep(300); });
       await page.keyboard.press('Escape'); await sleep(200);

@@ -15,15 +15,16 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const { freePort, classpath } = require('./lib/app');
 
 const ROOT = path.resolve(__dirname, '..');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
-const PORT = 8297;
-const GW = 8298;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCode = 1; };
+let failures = 0;
+const fail = (m) => { console.error('FAIL ' + m); failures++; };
 
 (async () => {
+  const PORT = await freePort(), GW = await freePort();   // GW: the fake gateway's
   const seen = [];
   const embedded = []; // every input the fake /embeddings received
   const embeddedAt = new Map(); // input → when it arrived
@@ -57,9 +58,9 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     `{:server {:port ${PORT}} :app {:demos false} :llm {:url "http://127.0.0.1:${GW}/v1/chat" :model "from-file"` +
     ` :token-provider-file "${path.join(dir, 'token.clj')}"} :api {:token "api-tok"}}`);
 
-  // the classpath is relative to server/ (src, ../src), so java runs there
+  // from the sources the classpath is relative to server/ (src, ../src), so java runs there
   const SERVER = path.join(ROOT, 'server');
-  const cp = execFileSync('clojure', ['-Spath'], { cwd: SERVER }).toString().trim();
+  const cp = classpath();
   // every server it starts is stopped when the check exits — a crash left one
   // holding port 8297 with its database, and the next run talked to it (2026-12-02)
   const started = new Set();
@@ -256,5 +257,6 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     server.kill();
     gateway.close();
   }
-  if (!process.exitCode) console.log('server check OK');
+  if (!failures) console.log('server check OK');
+  process.exit(failures ? 1 : 0);
 })().catch((e) => { fail(e.message); process.exit(1); });
