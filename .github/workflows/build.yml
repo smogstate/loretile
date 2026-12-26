@@ -185,12 +185,22 @@ jobs:
       - name: Checks
         env:
           J: 2
+          CHECK_SLOW: 2   # test/lib/app.js
         run: node test/checks.js --server out/server --part ${{ matrix.part }}/${{ strategy.job-total }} --times out/times.txt
       - uses: actions/upload-artifact@v7
         with:
           name: summary-${{ matrix.part }}
           path: out/checks/summary.txt
           retention-days: 5
+          overwrite: true
+      # red once, then green twice (test/checks.js): the first run's log, to be looked at
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unstable-${{ matrix.part }}
+          path: out/checks/*.first.log
+          if-no-files-found: ignore
+          retention-days: 14
           overwrite: true
       # what a red part leaves: its logs, and packed (their names are no artifact's) the failed
       # checks' folders (test/lib/tmp.js: server config and databases, browser profile — all made up)

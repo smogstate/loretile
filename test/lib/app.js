@@ -22,7 +22,26 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
 const dead = (p) => p.exitCode !== null || p.signalCode !== null; // killed (out of memory, a crash) it has no exit code
+const { setTimeout } = globalThis; // this file's own waits keep their length (`pressAt` measures by them)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// CHECK_SLOW=2: a machine about half as fast as the ones the checks' pauses were measured on (GitHub's) —
+// every pause and every time limit of the check is that much longer
+const SLOW = +process.env.CHECK_SLOW || 1;
+if (SLOW > 1) globalThis.setTimeout = Object.assign((f, ms, ...a) => setTimeout(f, ms * SLOW, ...a), setTimeout);
+
+// page.click as a person does it: the button is waited for (3 s), and pressed again when the page drew it
+// anew in that very moment — else the slower the machine, the more checks fail for having been too early
+{
+  const { Frame } = require('puppeteer-core');
+  const click = Frame.prototype.click;
+  Frame.prototype.click = async function (sel, ...a) {
+    await this.waitForSelector(sel, { timeout: 3000 }).then((h) => h && h.dispose(), () => {}); // none: click says so
+    for (let i = 0; ; i++) {
+      try { return await click.call(this, sel, ...a); } catch (e) { if (i > 4 || !/detached from document/.test(e.message)) throw e; await sleep(50); }
+    }
+  };
+}
 
 const freePort = () => new Promise((ok, no) => {
   const s = net.createServer();

@@ -102,6 +102,7 @@
     (boolean (store/switch-graph! g))
     (let [gone! #(when (= h js/location.hash) (.replace js/location "#/graphs"))]
       (reset! store/opening g)   ; «loading» meanwhile; the history writes nothing (`remember!`)
+      (.replaceState js/history #js {:opening true} "")   ; a reload meanwhile opens it all the same (`boot-route!`)
       ;; the list asked again when it lacks `g`: a graph made since it was read (a teammate's,
       ;; a link from a conversation) is no deleted one (the exploratory test 2026-12-20)
       (-> (p/let [_ (when-not (and (sequential? @sync/listed) (listed-row g)) (sync/refresh-list!))]
@@ -117,10 +118,10 @@
    in the bar to another graph (its storage changed under it — a check's
    seed) is this tab's map then; any other start opens what the link names —
    and so does a reload while a link just followed is still opening (its entry
-   holds no place yet, `remember!`): it is opened, not lost."
+   says so, `open-linked!`): it is opened, not lost."
   []
   (let [g (some->> js/location.hash (re-find #"^#/g/([^/]+)") second decoded)]
-    (when (and g (not= g @store/current) (some? js/history.state)
+    (when (and g (not= g @store/current) (not (some-> ^js js/history.state .-opening))
                (= "reload" (some-> (js/performance.getEntriesByType "navigation") first .-type)))
       (.replaceState js/history nil "" "#/")))
   (read-route!))

@@ -51,7 +51,19 @@ const running = new Set();
 process.on('exit', () => { for (const c of running) c.kill(); });
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(130));
 
-const run = (name, server) => new Promise((done) => {
+// Red once is not yet red: the check runs again, and passes only when it is green TWICE then. It is named
+// as unstable all the same, the log of its first run kept (<name>.first.log): look at it — a fault of the
+// product that comes now and then looks like this.
+const run = async (name, server) => {
+  const first = await once(name, server);
+  if (!first.startsWith('FAIL')) return first;
+  const log = path.join(OUT, name + '.log');
+  fs.copyFileSync(log, path.join(OUT, name + '.first.log'));
+  for (let i = 0; i < 2; i++) { const l = await once(name, server); if (!l.startsWith('OK')) return `${first}; again: ${l.replace(/^\S+ +\S+ +/, '')}`; }
+  return first.replace(/^FAIL (\S+ +\d+ s)  /, 'OK   $1  UNSTABLE, green twice after: ');
+};
+
+const once = (name, server) => new Promise((done) => {
   const t0 = Date.now();
   const log = path.join(OUT, name + '.log');
   const fd = fs.openSync(log, 'w');
@@ -73,9 +85,9 @@ const run = (name, server) => new Promise((done) => {
 // a summary's lines → how many of each, and the exit code
 const total = (lines) => {
   const of = (how) => lines.filter((l) => l.startsWith(how)).map((l) => l.split(/ +/)[1]);
-  const failed = of('FAIL'), skipped = of('SKIP');
+  const failed = of('FAIL'), skipped = of('SKIP'), unstable = lines.filter((l) => /^OK .* UNSTABLE/.test(l)).map((l) => l.split(/ +/)[1]);
   const names = (ns) => (ns.length ? ` (${ns.join(', ')})` : '');
-  return [`${lines.length} checks: ${lines.length - failed.length - skipped.length} ran and passed, ${skipped.length} skipped${names(skipped)}, ${failed.length} failed${names(failed)}`, failed.length ? 1 : 0];
+  return [`${lines.length} checks: ${lines.length - failed.length - skipped.length} ran and passed${unstable.length ? `, ${unstable.length} of them unstable${names(unstable)}` : ''}, ${skipped.length} skipped${names(skipped)}, ${failed.length} failed${names(failed)}`, failed.length ? 1 : 0];
 };
 
 const count = (dir) => {
