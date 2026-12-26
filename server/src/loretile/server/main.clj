@@ -88,6 +88,7 @@
                                 idempotent by the command id; the /api/patch door
      POST /api/tasks            {op inbox|stamp|decide} → the person's task cards («My tasks»)
      POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
+     POST /api/waiting          {count?} → «Waiting for me»: the tasks, releases and conversations that wait for the person — or how many (loretile.server.waiting)
      POST /api/kpi              {days 7|30|90 graph?} → the core's KPIs over the graphs the person reads (loretile.server.kpi)
      POST /api/drafts           {op get|put|discard target draft?} → the person's unfinished wizard of that target (loretile.server.drafts)
      POST /api/files            {op start|part|finish|abort|get …} → originals in the file store, uploaded in parts;
@@ -158,6 +159,7 @@
             [loretile.server.ticket :as ticket]
             [loretile.server.token :as token]
             [loretile.server.versions :as versions]
+            [loretile.server.waiting :as waiting]
             [loretile.server.includes :as includes]
             [loretile.schema :as schema]
             [loretile.fold :as fold]
@@ -980,7 +982,7 @@
                     (auto-approved! gid status body)
                     (send-edn! ex status body))
         ;; maker-checker (E11): a release approved by an editor who changed nothing in it, or rejected
-        "release-approve" (let [[st body] (versions/approve! gid (:version b) {:who *person* :note (some-> (:note b) str) :maker (access/maker gid)})] (send-edn! ex st body))
+        "release-approve" (let [[st body] (versions/approve! gid (:version b) {:who *person* :note (some-> (:note b) str) :maker access/maker})] (send-edn! ex st body))
         "release-reject" (let [[st body] (versions/reject! gid (:version b) {:who (or *person* (when-not (access/on?) (:author b))) :reason (some-> (:reason b) str)})] (send-edn! ex st body))
         ;; a named client's check on a release (Flow's test run): a required one gates its approval
         "release-check" (let [[st body] (versions/check! gid (:version b) {:client *client* :check (:check b) :status (:status b)
@@ -1041,6 +1043,31 @@
                          (when (or (not (access/on?)) (access/role (:graph v) *person*)) v))]
               (send-json! ex 200 (json/write-str v))
               (send-text! ex 404 "no such view")))))
+
+(defn- asker
+  "Person `p` as loretile.server.waiting asks what waits for them: every right
+   as the door that decides it judges it."
+  [p]
+  (let [may? (fn [op b] (nil? (role-refusal *person* op b)))]
+    {:person p :on? (access/on?) :visible? (visible-to p) :maker access/maker
+     :approves? #(and (may? "release-approve" {}) (nil? (access/refusal % p "release-approve" {})))
+     :answers? (may? "conversations" {:op "post"})}))
+
+(defn- waiting-api!
+  "POST /api/waiting {} — «Waiting for me» (loretile.server.waiting/listed);
+   {:count true} — how many alone (`counted`), every open page's poll: a request
+   of its own, never part of the conversations' stamp — a long graph write
+   holds the releases' connection, and messages would wait with it. Signed in,
+   the person is who signed in; with sign-in off, who the body's `author` says
+   (as the tasks)."
+  [^HttpExchange ex]
+  (let [b (as-person (when (= "POST" (.getRequestMethod ex)) (read-body ex)))
+        p (or *person* (when (map? b) (:author b)))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:count?}")
+      (conversations/author-problem p) (send-json! ex 400 (json/write-str {:error (conversations/author-problem p)}))
+      :else (send-json! ex 200 (typing/json-str ((if (:count b) waiting/counted waiting/listed) (asker p)) :escape-unicode false)))))
 
 (defn- conversations-api!
   "POST /api/conversations — {:mine? :mentioned? :status? :q?} → the
@@ -1659,6 +1686,16 @@
            (boolean (or origin (.getFirst h "Referer")
                         (and (oidc/on?) *person* (not= :bearer (:via (meta *person*))))))))))
 
+(defn- for-another?
+  "Does request `ex` come from a page served for another person than the one it
+   is signed in as now? A browser has ONE session: Anna signs out in one tab
+   and Boris in, and her other tab would go on reading and writing as Boris.
+   The page names whom it was served for in X-Loretile (loretile.sync/limited);
+   «1» — an old page, one served for nobody — and a program name nobody."
+  [^HttpExchange ex]
+  (let [named (str (.getFirst (.getRequestHeaders ex) "X-Loretile"))]
+    (and *person* (str/starts-with? named "u-") (not= named (:id *person*)))))
+
 (defn- auth!
   "/auth/login (GET ?return=) → the IdP; /auth/callback (GET, the IdP's answer)
    → a session cookie and back where the person was going; /auth/logout (POST)
@@ -1755,6 +1792,8 @@
       (= path "/api/version") (if (#{"GET" "HEAD"} (.getRequestMethod ex))
                                 (send-json! ex 200 (json/write-str {:version @version*}))
                                 (send-text! ex 405 "GET the version"))
+      ;; before /auth/ too: her «Sign out» would end his session
+      (for-another? ex) (send-text! ex 401 "another person is signed in")
       (and (oidc/on?) (str/starts-with? path "/auth/")) (auth! ex path)
       ;; signing in, and nobody signed in: not through the proxy, or no session
       (and (signing-in?) (nil? *person*) (nil? *client*)
@@ -1781,6 +1820,7 @@
       (= path "/api/tasks") (tasks-api! ex)
       (= path "/api/home") (home-api! ex)
       (= path "/api/kpi") (kpi-api! ex)
+      (= path "/api/waiting") (waiting-api! ex)
       (= path "/api/drafts") (drafts-api! ex)
       (= path "/api/session") (session-api! ex)
       (= path "/api/files") (files-api! ex)

@@ -22,7 +22,6 @@
 ;; SEVERAL GRAPHS (wiki/Continuous-Learning.md §9): `events` is the open
 ;; graph's queue — its edits the server has not confirmed yet — and `shelf`
 ;; every other graph's.
-(def ^:private graphs-key "loretile-graphs")     ; [{:id :title}]
 (def ^:private current-key "loretile-graph")     ; id of the open graph: THIS tab's in sessionStorage,
                                                  ; the last one opened in any tab in localStorage
 
@@ -34,7 +33,8 @@
 (defonce ^{:doc "The server does not answer (public issue #24; written by sync/lost!,
   read by the banner): nil while it does, else {:since the first ask it did
   not answer, ms :long? for over a minute :signed-out? a sign-in answers
-  instead :closed? the person closed the banner — until something changes
+  instead :another-person? — somebody else signed in here since (sync/limited),
+  nothing is asked any more — :closed? the person closed the banner — until something changes
   :trying? «Retry» is asking :tried when it last asked in vain, ms}."}
   lost (r/atom nil))
 ;; called with [graph-id event] after every event stored HERE (an edit, an
@@ -131,6 +131,31 @@
         (catch :default _
           (reset! last-error {:error :storage-full :detail k})
           false))))
+
+(def signed-in
+  "The person the company's sign-in proxy named ({:id \"u-…\" :name :roles}),
+   written by the server into the page's loretile-backend meta
+   ([:auth :trust-headers]); nil otherwise. Then they are the author: no
+   device id, no name typed in Settings — the server refuses any other."
+  (some-> (js/document.querySelector "meta[name=loretile-backend]")
+          (.getAttribute "content") reader/read-string :person))
+
+(defn own-key
+  "localStorage key `k` as the person signed in here has it: who shares a
+   browser reads none of another's words, nor loses their own to them. What
+   stood under `k` before each had their own is COPIED for whoever signs in
+   (nobody knows whose it is); no room for a copy: `k` goes on. No sign-in: `k`."
+  [k]
+  (if-not signed-in
+    k
+    (try
+      (let [own (str k "-" (:id signed-in)) was (.getItem js/localStorage k)]
+        (when (and was (nil? (.getItem js/localStorage own)))
+          (.setItem js/localStorage own was))
+        own)
+      (catch :default _ k))))
+
+(def ^:private graphs-key (own-key "loretile-graphs"))     ; [{:id :title}]
 
 (defn- persist-registry!
   "The registry (shared by every tab), the open graph — this tab's own
@@ -254,7 +279,7 @@
     (reset! current (if (listed? cur) cur (:id (first gs))))
     (when @current (write! js/sessionStorage current-key (pr-str @current)))))
 
-(declare switch-graph! new-graph! dropped! open! unsaved unsaved-key let-go! lost-words typed-in signed-in)
+(declare switch-graph! new-graph! dropped! open! unsaved unsaved-key let-go! lost-words typed-in)
 
 (defonce ^{:doc "What this person typed that is stored nowhere and no field holds any
   more — a graph gone from under them, a role that no longer lets them write —:
@@ -483,14 +508,6 @@
 ;; — what every event carries — never changes.
 (def ^:private author-key "loretile-author")
 
-(def signed-in
-  "The person the company's sign-in proxy named ({:id \"u-…\" :name :roles}),
-   written by the server into the page's loretile-backend meta
-   ([:auth :trust-headers]); nil otherwise. Then they are the author: no
-   device id, no name typed in Settings — the server refuses any other."
-  (some-> (js/document.querySelector "meta[name=loretile-backend]")
-          (.getAttribute "content") reader/read-string :person))
-
 (def ^:private flow-installed
   (boolean (some-> (js/document.querySelector "meta[name=loretile-backend]") (.getAttribute "content") reader/read-string :flow?)))
 
@@ -668,24 +685,16 @@
       (filterv #(and (schema/valid? %) (prop-touches %) (= (:id @author) (:ev/actor %))) evs))))
 
 (defn- load-unsaved!
-  "At boot: the edits this device kept (`kept-edits`) are held again — of the
-   graphs it lists; the rest are dropped."
+  "At boot: the edits this device kept (`kept-edits`) of the graphs it lists are
+   held again. The rest stay on it: another person's wait for them."
   []
-  (let [all (read-ls unsaved-key nil)
-        mine (into {} (for [{:keys [id]} @graphs :let [evs (kept-edits id)] :when (seq evs)] [id evs]))]
-    (when (and all (not= all mine)) (write! unsaved-key (pr-str mine)))
-    (when (seq mine) (reset! unsaved mine))))
-
-(defn forget-unsaved!
-  "Signed out: nothing held stays, here or on the device."
-  []
-  (reset! unsaved {})
-  (write! unsaved-key "{}"))
+  (when-let [mine (seq (for [{:keys [id]} @graphs :let [evs (kept-edits id)] :when (seq evs)] [id evs]))]
+    (reset! unsaved (into {} mine))))
 
 (defn- let-go!
   "Another tab rewrote what this device keeps, `was` → `now`: an edit gone
-   from it was saved, given up or signed out of there — no longer held here,
-   nor called unsaved in the banner."
+   from it was saved or given up there — no longer held here, nor called
+   unsaved in the banner."
   [was now]
   (let [ids (fn [text] (into #{} (map :ev/id) (mapcat val (try (some-> text reader/read-string) (catch :default _ nil)))))
         gone (reduce disj (ids was) (ids now))]

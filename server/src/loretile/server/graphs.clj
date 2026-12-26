@@ -163,6 +163,14 @@
 
 (defn- event-count [g] (get-in g [:meta :events] 0))
 
+(defn summary
+  "Graph `gid`'s summary as kept ({:title :archived :i18n …}), or nil: none, or
+   it does not read back. WITHOUT the graph's lock: for what every open page
+   asks — a long write or a rebuild never makes it wait."
+  [gid]
+  (when-let [g (if-readable #(or (get @graphs gid) (events/summary (event-store gid) gid)))]
+    (when (pos? (event-count g)) (:meta g))))
+
 (declare rebuild-later! deleted?)
 
 (defn- projected

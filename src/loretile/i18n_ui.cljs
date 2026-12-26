@@ -1470,6 +1470,8 @@
    :ui/error-unknown-route {:ru "Нет такой страницы: {route} — открыта карта." :de "Diese Seite gibt es nicht: {route} — die Karte ist geöffnet." :en "No such page: {route} — the map is open."}
    :ui/error-server-refused {:ru "Правка не сохранена: {why}" :de "Änderung nicht gespeichert: {why}" :en "Edit not saved: {why}"}
    :ui/error-signed-out {:ru "Ваш вход закончился." :de "Ihre Anmeldung ist abgelaufen." :en "Your sign-in has ended."}
+   :ui/error-another-person {:ru "Сейчас вошёл другой человек: на этой странице больше ничего не загружается и не сохраняется." :de "Jetzt ist jemand anderes angemeldet: Auf dieser Seite wird nichts mehr geladen und nichts gespeichert." :en "Someone else is signed in now: nothing on this page loads or saves any more."}
+   :ui/load-anew {:ru "Загрузить страницу заново" :de "Seite neu laden" :en "Load the page anew"}
    :ui/sign-in-again {:ru "Войти снова" :de "Erneut anmelden" :en "Sign in again"}
    :ui/error-another-site {:ru "Сервер не признал эту страницу своей и отклонил её запрос: прокси по пути убирает заголовок X-Loretile — сообщите администратору." :de "Der Server hat diese Seite nicht als seine erkannt und ihre Anfrage abgelehnt: Ein Proxy auf dem Weg entfernt die Kopfzeile X-Loretile — bitte der Administration melden." :en "The server did not recognise this page as its own and refused its request: a proxy on the way removes the header X-Loretile — please tell your administrator."}
    :ui/error-server-unreachable {:ru "Нет связи — изменения сейчас не сохранятся." :de "Keine Verbindung — Änderungen werden gerade nicht gespeichert." :en "No connection — changes will not be saved right now."}
@@ -1589,6 +1591,16 @@
    :ui/tasks-more {:ru "Здесь {n} {n|задача|задачи|задач} с ближайшими сроками, есть ещё." :de "Hier {n} {n|Aufgabe|Aufgaben} mit den nächsten Fristen, es gibt weitere." :en "Here {n} {n|task|tasks} with the nearest deadlines; there are more."}
    :ui/tasks-heading {:ru "Мои задачи ({n})" :de "Meine Aufgaben ({n})" :en "My tasks ({n})"}
    :ui/task-due {:ru "срок: {when}" :de "fällig: {when}" :en "due {when}"}
+   :ui/task-late {:ru "просрочено: {when}" :de "überfällig: {when}" :en "overdue: {when}"}
+   ;; «Waiting for me» (#/waiting) and its count in the top bar
+   :ui/waiting {:ru "Ждёт меня" :de "Wartet auf mich" :en "Waiting for me"}
+   :ui/waiting-n {:ru "Ждёт меня: {n}" :de "Wartet auf mich: {n}" :en "Waiting for me: {n}"}
+   :ui/waiting-rule {:ru "Решают и отвечают там, куда ведёт строка. Она уходит, когда вы решили или ответили, а не когда прочитали." :de "Entschieden und geantwortet wird dort, wohin die Zeile führt. Sie verschwindet, wenn Sie entschieden oder geantwortet haben, nicht beim Lesen." :en "You decide or answer where a row leads. It goes once you have decided or answered, not once you have read it."}
+   :ui/waiting-task {:ru "Задача" :de "Aufgabe" :en "Task"}
+   :ui/waiting-release {:ru "Релиз на одобрение" :de "Release zur Freigabe" :en "Release to approve"}
+   :ui/waiting-conversation {:ru "Вас упомянули" :de "Sie wurden erwähnt" :en "You were mentioned"}
+   :ui/waiting-none {:ru "Вас ничего не ждёт." :de "Nichts wartet auf Sie." :en "Nothing is waiting for you."}
+   :ui/waiting-more {:ru "Здесь первые {n}, ждёт больше." :de "Hier die ersten {n}, es warten weitere." :en "The first {n} are here; more are waiting."}
    :ui/task-advice {:ru "Совет ИИ: {o}. Решает человек." :de "Rat der KI: {o}. Ein Mensch entscheidet." :en "AI advice: {o}. A person decides."}
    :ui/proc-diagram-unfold {:ru "Показать схему" :de "Diagramm zeigen" :en "Show the diagram"}
    :ui/proc-diagram-fold {:ru "Свернуть схему" :de "Diagramm einklappen" :en "Fold the diagram"}

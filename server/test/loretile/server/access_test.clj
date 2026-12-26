@@ -1536,6 +1536,39 @@
     (testing "reading a page stays open"
       (is (= 200 (first (call "GET" "/api/graphs" :headers evil)))))))
 
+(deftest a-page-served-for-another-person-is-refused
+  (signed-in
+   #(let [g (uniq "two") anna "anna@acme.com" boris "boris@acme.com" said [401 "another person is signed in"]
+          page (fn [who] {"X-Loretile" (login->id who) "Sec-Fetch-Site" "same-origin"})
+          start {:graph g :op "start" :target {:kind "graph"} :text "Anna's words"}
+          told (fn [] (count (get (json/read-str (second (call "POST" "/api/graph/conversations" :login boris :body {:graph g :op "list"}))) "conversations")))]
+      (graph! g (login->id anna))
+      (access/grant! g (login->id boris) :editor (login->id anna))
+      (testing "Anna's page, Boris signed in since: neither reads nor writes, and nothing of it is run"
+        (is (= said (call "POST" "/api/graph/conversations" :login boris :body start :headers (page anna))))
+        (is (= said (call "POST" "/api/graph/rows" :login boris :body {:graph g} :headers (page anna))))
+        (is (= said (call "GET" "/api/graphs" :login boris :headers (page anna))))
+        (is (= said (call "POST" "/auth/logout" :login boris :headers (page anna))) "nor ends his session")
+        (is (zero? (told))))
+      (testing "his own page, acting as one of his roles too"
+        (is (= 200 (first (call "POST" "/api/graph/rows" :login boris :body {:graph g} :headers (page boris)))))
+        (is (= 200 (first (call "POST" "/api/graph/rows" :login boris :roles "editor, risk" :body {:graph g}
+                                :headers (assoc (page boris) "Cookie" "loretile-active-role=risk"))))))
+      (testing "a request that names nobody: a page from before the name, a program"
+        (is (= 200 (first (call "POST" "/api/graph/conversations" :login boris :body start :headers {"X-Loretile" "1"}))))
+        (is (= 200 (first (call "POST" "/api/graph/rows" :login boris :body {:graph g}))))
+        (is (= 1 (told))))
+      (testing "nobody signed in is told that, not this"
+        (is (re-find #"^no LORETILE_USER" (second (call "GET" "/api/graphs" :headers (page anna))))))
+      (testing "a named client is no page"
+        (is (= 200 (first (call "POST" "/api/patch" :token "tok-f" :headers (page anna)
+                                :body (str "{\"graph\":\"" (uniq "client") "\",\"id\":\"p1\",\"create\":{\"title\":\"x\",\"ontology\":\"ontology\"}}")))))))
+   {} {:api {:clients {"flow" "tok-f"}}})
+  (testing "sign-in off: a page left from when it was on is asked nothing"
+    (let [g (uniq "off")]
+      (graph! g "a-dev")
+      (is (= 200 (first (call "POST" "/api/graph/rows" :body {:graph g} :headers {"X-Loretile" "u-0123456789abcdef"})))))))
+
 (defn- card!
   "Client `token`'s conversation on graph `g` and a task card in it for `roles`: [conversation-id card-id]."
   [token g title & [more]]

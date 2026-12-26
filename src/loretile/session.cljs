@@ -5,7 +5,7 @@
    who comes back to cards without the talk has lost the thread.
 
    Plain localStorage, no vault: org knowledge, not family secrets
-   (wiki/Architecture.md — no E2E here). Per DEVICE, never synced: a
+   (wiki/Architecture.md — no E2E here). Per DEVICE (and person signed in), never synced: a
    conversation is a workbench, the event log is what is shared.
 
    BOUNDED: the visible history and the shelf of past sittings are
@@ -18,11 +18,11 @@
             [clojure.string :as str]
             [loretile.store :as store]))
 
-(def ^:private storage-key "loretile-sessions")
+(def ^:private storage-key (store/own-key "loretile-sessions"))
 (def ^:private max-msgs 80)
 (def ^:private max-archived 30)
 
-(def ^:private unreadable-key "loretile-sessions-unreadable")
+(def ^:private unreadable-key (store/own-key "loretile-sessions-unreadable"))
 
 (defn- mend
   "A browser object printed into a sitting (#object[File [object File]] —

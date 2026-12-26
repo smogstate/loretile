@@ -28,6 +28,7 @@
             [loretile.schema :as schema]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
+            [loretile.server.log :refer [passed-over]]
             [loretile.server.projection :as proj]
             [loretile.typing :as typing])
   (:import (java.nio.charset StandardCharsets)
@@ -486,22 +487,56 @@
   (when (and (release-row gid v) (= "proposed" (:status (state-of (get (release-events gid) (str v))))))
     (record! gid (str v) actor "approved" data)))
 
-(defn- diff-events
-  "The events of release `v`'s diff: after the previous APPROVED release's
-   event id up to this one's. A diff from the graph's beginning opens with its
-   first event once more, as its `maker`'s (access/maker): who made the graph
-   brought what its first write holds, whoever its events say — an imported
-   history keeps its own actors. ponytail: reads the whole log — a page of
-   batches from the previous release's batch when logs grow long."
-  [gid v maker]
-  (let [[rid eid] (release-row gid v)
-        st (states gid)
-        prev (some (fn [[pv pe]] (when (= "approved" (get-in st [pv :status])) pe))
-                   (q "SELECT version, event_id FROM versions WHERE graph=? AND kind='data' AND rowid<? ORDER BY rowid DESC" gid rid))
-        evs (:events (graphs/events-after gid 0))
-        evs (if prev (rest (drop-while #(not= prev (:ev/id %)) evs)) evs)
-        [before at] (split-with #(not= eid (:ev/id %)) evs)]
-    (concat (when (and maker (nil? prev)) (map #(assoc % :ev/actor maker) (take 1 evs))) before (take 1 at))))
+;; [graph version] → {:at :by :writers}. ponytail: never dropped — a few ids per release
+(defonce ^:private published-kept (atom {}))
+
+(defn- published
+  "What publishing fixed for good of a release (`releases`), read once per
+   process, so that asking what waits reads no log: {:at :by :writers — who
+   wrote its events, those after the release before it; the graph's first write
+   is its `maker`'s too (graph → who, access/maker): who made the graph brought
+   what it holds, whoever its events say — an imported history keeps its own
+   actors}. A release's event is the last of its batch (`publish!`); an actor
+   is read off the batches' text — inside a text its quotes are escaped."
+  [{:keys [graph version event-id after]} maker]
+  (let [k [graph version]
+        batch #(ffirst (q "SELECT batch FROM event_ids WHERE graph=? AND id=?" graph %))]
+    (or (@published-kept k)
+        (locking published-kept   ; many ask at once after a start: one reads
+          (or (@published-kept k)
+              (let [[[by at]] (q "SELECT who, at FROM versions WHERE graph=? AND version=?" graph version)
+                    ws (into #{} (comp (mapcat #(re-seq #":ev/actor \"([^\"]+)\"" (first %))) (map second))
+                             (q "SELECT body FROM events WHERE graph=? AND batch>? AND batch<=?" graph (or (some-> after batch) 0) (or (batch event-id) Long/MAX_VALUE)))]
+                (get (swap! published-kept assoc k {:at at :by by :writers (cond-> ws (nil? after) (conj (maker graph)))}) k)))))))
+
+(defn- releases
+  "Data graph `gid`'s releases, oldest first, as an approval judges them:
+   [{:graph :version :event-id :after (the release before it's event id) :state
+   (`state-of`) :published (a delay of `published`) :diff — the releases whose
+   events its diff holds: its own and those since the last APPROVED one}].
+   `maker`: graph → who made it (access/maker)."
+  [gid maker]
+  (let [evs (release-events gid)]
+    (loop [[[v eid] & more] (q "SELECT version, event_id FROM versions WHERE graph=? AND kind='data' ORDER BY rowid" gid)
+           after nil diff [] out []]
+      (if (nil? v)
+        out
+        (let [r {:graph gid :version v :event-id eid :after after :state (state-of (evs v))}
+              r (assoc r :published (delay (published r maker)))
+              diff (conj diff r)]
+          (recur more eid (if (= "approved" (get-in r [:state :status])) [] diff) (conj out (assoc r :diff diff))))))))
+
+(defn- first-change
+  "The first event `who` answers for in release `r`'s diff (`published`), read
+   from the log for the words of a refusal."
+  [{:keys [graph event-id diff]} who maker]
+  (let [prev (:after (first diff))
+        evs (:events (graphs/events-after graph 0))
+        evs (if prev (rest (drop-while #(not= prev (:ev/id %)) evs)) evs)]
+    (if (and (nil? prev) (= who (maker graph)))
+      (first evs)
+      (let [[before at] (split-with #(not= event-id (:ev/id %)) evs)]
+        (some #(when (= who (:ev/actor %)) %) (concat before (take 1 at)))))))
 
 (defn- touched
   "What event `e` changed, in words: the first node it set or removed (its
@@ -521,33 +556,69 @@
   (let [rc (config/get-in-config [:releases :required-checks])]
     (vec (if (map? rc) (map name (keys rc)) rc))))
 
+(defn- approval-problem
+  "Why person `who` ({:id :name}) may not approve release `r` (`releases`) now,
+   as [status body], or nil: they may. THE ONE CHECK of an approval: `approve!`
+   writes only past it, `awaiting` names only what passes it."
+  [{:keys [version state diff]} who]
+  (let [no (fn [st error text & [more]] [st (merge {:error error :text text} more)])
+        status #(get-in state [:checks % :status])
+        open (when (:id who) (vec (remove #(= "passed" (status %)) (required-checks))))]
+    (cond
+      (not= "proposed" (:status state)) (no 409 :decided (str version " is already " (:status state)) {:status (:status state)})
+      (not (:id who)) (no 403 :no-person "a release is approved by a person, signed in")
+      (some #(contains? (:writers @(:published %)) (:id who)) diff) (no 403 :authored "you changed this release: another editor approves it")
+      (seq open) (no 409 :checks (str "every required check passes first: " (str/join ", " (map #(str % " (" (or (status %) "not run") ")") open)))
+                     {:checks open}))))
+
+(defonce ^:private undecided-kept (atom nil))   ; [rows written when asked, [release …]]
+
+(defn- undecided
+  "Every graph's releases that ask for a decision (`releases`): proposed, and
+   after the last approved one — an older one's changes were approved with it.
+   Read again only when something was written since (SQLite's own count: one connection writes
+   here). One graph whose releases cannot be read hides no other's."
+  [maker]
+  (let [n (ffirst (q "SELECT total_changes()")) [at rs] @undecided-kept]
+    (if (= n at)
+      rs
+      (let [rs (vec (for [[gid] (q "SELECT DISTINCT graph FROM versions v WHERE kind='data' AND NOT EXISTS
+                                    (SELECT 1 FROM release_events e WHERE e.graph=v.graph AND e.version=v.version AND e.kind IN ('approved','rejected'))")
+                          r (passed-over (str "graph " gid ": its releases that wait")
+                                         (fn [] (vec (take-while #(not= "approved" (get-in % [:state :status])) (rseq (releases gid maker))))))
+                          :when (= "proposed" (get-in r [:state :status]))]
+                      r))]
+        (reset! undecided-kept [n rs])
+        rs))))
+
+(defn awaiting
+  "The releases person `who` may approve NOW (`approval-problem`) on the graphs
+   `may?` lets them: [{:graph :version :at :by}]. (`maker`: `releases`.)"
+  [who may? maker]
+  (vec (for [{:keys [graph version] :as r} (undecided maker)
+             :when (may? graph)
+             found (passed-over (str "release " version " of graph " graph)
+                                #(when-not (approval-problem r who) [(merge {:graph graph :version version} (select-keys @(:published r) [:at :by]))]))]
+         found)))
+
 (defn approve!
   "Person `who` ({:id :name}) approves release `v` of data graph `gid`. →
    [status body]: 200 the release's state; else {:error :text …}: no such
    release (404), already decided (409 :decided), no person (403 :no-person),
    they authored a change in its diff (403 :authored {:what}) — or made the
-   graph (`maker`) it begins with —, a required check not passed (409 :checks
-   {:checks [names]})."
+   graph (`maker`, graph → who) it begins with —, a required check not passed
+   (409 :checks {:checks [names]})."
   [gid v {:keys [who note maker]}]
-  (let [v (some-> v str)
-        snap (:snapshot (version {:graph gid :version v}))
-        no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
+  (let [v (some-> v str)]
     (locking graphs/db
-      (cond
-        (nil? (release-row gid v)) (no 404 :no-release (str "no release " v " of " gid))
-        (decided gid v) (no 409 :decided (str v " is already " (decided gid v)) {:status (decided gid v)})
-        (not (:id who)) (no 403 :no-person "a release is approved by a person, signed in")
-        :else
-        (let [mine (first (filter #(= (:id who) (:ev/actor %)) (diff-events gid v maker)))
-              checks (:checks (state-of (get (release-events gid) v)))
-              open (vec (remove #(= "passed" (get-in checks [% :status])) (required-checks)))]
-          (cond
-            mine (let [w (touched mine snap)]
-                   (no 403 :authored (str "you changed «" w "» in this release: another editor approves it") {:what w}))
-            (seq open) (no 409 :checks (str "every required check passes first: " (str/join ", " (map #(str % " (" (or (get-in checks [% :status]) "not run") ")") open)))
-                           {:checks open})
-            :else (do (record! gid v (:id who) "approved" (cond-> {"name" (:name who)} (not (str/blank? note)) (assoc "note" (str/trim note))))
-                      [200 (assoc (state-of (get (release-events gid) v)) :graph gid :version v)])))))))
+      (let [r (some #(when (= v (:version %)) %) (releases gid maker))
+            [st body] (if r (approval-problem r who) [404 {:error :no-release :text (str "no release " v " of " gid)}])]
+        (cond
+          (= :authored (:error body)) (let [w (touched (first-change r (:id who) maker) (:snapshot (version {:graph gid :version v})))]
+                                        [st (assoc body :what w :text (str "you changed «" w "» in this release: another editor approves it"))])
+          st [st body]
+          :else (do (record! gid v (:id who) "approved" (cond-> {"name" (:name who)} (not (str/blank? note)) (assoc "note" (str/trim note))))
+                    [200 (assoc (state-of (get (release-events gid) v)) :graph gid :version v)]))))))
 
 (defn reject!
   "Person `who` rejects release `v` of `gid` for `reason`. → [status body]."

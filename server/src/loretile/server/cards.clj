@@ -55,6 +55,7 @@
             [loretile.server.conversation-store :as cs]
             [loretile.server.conversations :as conv]
             [loretile.server.graphs :as graphs]
+            [loretile.server.log :refer [passed-over]]
             [loretile.server.people :as people])
   (:import (java.security MessageDigest)
            (java.nio.charset StandardCharsets)))
@@ -497,27 +498,26 @@
 (defn- open-cards
   "Open cards of graphs `gs` (`open-graphs`) not past their deadline whose
    roles meet `roles` (nil: every one) and that exclude none of `ids`, by
-   deadline (none last), at most one past `inbox-cap`."
+   deadline (none last), at most one past `inbox-cap` (one that does not read
+   back hides no other)."
   [gs roles ids]
   (let [[rsql rps] (when roles (roles-in roles))]
-    (map with-node (apply q (str "SELECT " card-cols-c ", " node-col " FROM cards c LEFT JOIN conversations v ON v.id=c.conversation
+    (keep #(passed-over (str "card " (first %)) (fn [] (with-node %)))
+         (apply q (str "SELECT " card-cols-c ", " node-col " FROM cards c LEFT JOIN conversations v ON v.id=c.conversation
                               WHERE c.status='open' AND c.graph IN (SELECT value FROM json_each(?)) AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
                               rsql
                               " AND NOT EXISTS (SELECT 1 FROM json_each(c.exclude) WHERE value IN (" (str/join "," (repeat (count ids) "?")) "))
                                ORDER BY c.deadline IS NULL, c.deadline, c.created LIMIT " (inc inbox-cap))
                        (concat [gs (now)] rps ids)))))
 
-(defn inbox
-  "«My tasks»: the open cards `person` may decide — of the graphs `visible?`
+(defn decidable
+  "The open cards `person` may decide — of the graphs `visible?`
    lets them view (default every one), their roles meet the
    card's (`check-roles?`), they are not excluded, not past their deadline
    — and, while someone they stand in for is absent (E9), the cards THAT
    person's roles meet (excluding neither of them), each `:for` {id name};
    by deadline (none last), at most `inbox-cap` (`:more` in its meta when
-   there are more). Each with its form's fields
-   (typing/describe of its graph's ontology; its `wizard` pages when its type
-   has one) and, when its client takes
-   decisions at its own edge, that client's `decide-url` (and `upload-url`)."
+   there are more)."
   [person check-roles? & [visible?]]
   (let [roles (person-roles person check-roles?)
         gs (open-graphs visible?)
@@ -530,9 +530,25 @@
                        c (open-cards gs (filterv #(mine (str/lower-case (str %))) (:roles d)) [(:id person) (:id d)])]
                    (assoc c :for (select-keys d [:id :name]))))
         cs (->> (concat own (vals (reduce (fn [m c] (if (or (seen (:id c)) (m (:id c))) m (assoc m (:id c) c))) {} theirs)))
-                (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created)))
-        profiles (memoize profile-of)]
-    (with-meta (mapv #(for-browser profiles %) (take inbox-cap cs)) {:more (> (count cs) inbox-cap)})))
+                (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created)))]
+    (with-meta (vec (take inbox-cap cs)) {:more (> (count cs) inbox-cap)})))
+
+(defn inbox
+  "«My tasks»: the cards of `decidable` as the browser decides them — each with
+   its form's fields (typing/describe of its graph's ontology; its `wizard`
+   pages when its type has one) and, when its client takes decisions at its
+   own edge, that client's `decide-url` (and `upload-url`)."
+  [person check-roles? & [visible?]]
+  (let [cs (decidable person check-roles? visible?) profiles (memoize profile-of)]
+    (with-meta (mapv #(for-browser profiles %) cs) (meta cs))))
+
+(defn posters "{card id {:author :name}}: who posted the cards of `ids` — their messages' authors." [ids]
+  (let [ids (w (vec ids))]
+    (into {} (for [[id author nm] (q "SELECT m.value ->> 'card', m.value ->> 'author', m.value ->> 'name'
+                                        FROM conversations v, json_each(CASE WHEN json_valid(v.messages) THEN v.messages ELSE '[]' END) m
+                                       WHERE v.id IN (SELECT conversation FROM cards WHERE id IN (SELECT value FROM json_each(?)))
+                                         AND m.value ->> 'card' IN (SELECT value FROM json_each(?))" ids ids)]
+               [id {:author author :name nm}]))))
 
 (defn- why-not
   "Why `person` may not decide card `c` now — decided | withdrawn | expired

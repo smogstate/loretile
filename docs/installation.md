@@ -54,7 +54,11 @@ Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up;
   from another site»), a bearer token or not. Scripts and systems send no
   `Origin`, `Referer` or `Sec-Fetch-Site` and pass. A proxy in front may
   rewrite `Host` and add headers of its own; it must let `X-Loretile` through
-  and must not answer `OPTIONS` requests for Loretile. On plain `http://`
+  and must not answer `OPTIONS` requests for Loretile. With a sign-in on, the
+  header also names the person the page was opened for (an internal id, no
+  name): a page left open while somebody else signs in in the same browser is
+  refused (401, «another person is signed in»), so a proxy passes its value
+  unchanged. On plain `http://`
   behind a proxy that rewrites `Host`, reload the pages left open over an
   upgrade from a version without this header. The `Host` itself is not checked:
   a server on a private address without a sign-in should answer only through a

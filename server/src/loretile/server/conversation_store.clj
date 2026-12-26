@@ -46,7 +46,8 @@
       (.execute s "PRAGMA synchronous=FULL")   ; a claim told «decided» survives a power cut (the docstring)
       (doseq [sql ["CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, graph TEXT, target TEXT, status TEXT,
                      opened TEXT, resolved TEXT, messages TEXT, changed INTEGER)"
-                   "CREATE INDEX IF NOT EXISTS conversations_graph ON conversations (graph)"
+                   ;; all a poll asks (conversations/stamp, waiting), without the messages' pages
+                   "CREATE INDEX IF NOT EXISTS conversations_state ON conversations (graph, status, changed, id)"
                    ;; a row for the title (msg ''), one per message — its text, its author's
                    ;; name, and the hash its vector is kept under in `vectors` (the first messages only)
                    "CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(title, text, name,
