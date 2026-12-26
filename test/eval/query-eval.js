@@ -194,4 +194,5 @@ const rowKeys = (t) => (t ? t.rows.map((r) => JSON.stringify(r.map((c) => (c && 
   fs.mkdirSync(path.join(__dirname, '../../out/eval'), { recursive: true });
   fs.writeFileSync(path.join(__dirname, '../../out/eval/query-eval.json'), JSON.stringify({ summary, results }, null, 2));
   console.log(`\n${n} cases · exact ${summary.exact}% · gold within the answer ${summary.within}% · overlap ${summary.overlap} · ${summary.rounds} model rounds a case`);
+  process.exit(0); // said, or test/lib/app.js takes it for a run that never ended
 })().catch((e) => { console.error(e); process.exit(1); });

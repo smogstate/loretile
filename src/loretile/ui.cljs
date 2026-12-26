@@ -115,10 +115,12 @@
 (defn boot-route!
   "The address read at boot. A RELOAD keeps the tab's own graph: a link left
    in the bar to another graph (its storage changed under it — a check's
-   seed) is this tab's map then; any other start opens what the link names."
+   seed) is this tab's map then; any other start opens what the link names —
+   and so does a reload while a link just followed is still opening (its entry
+   holds no place yet, `remember!`): it is opened, not lost."
   []
   (let [g (some->> js/location.hash (re-find #"^#/g/([^/]+)") second decoded)]
-    (when (and g (not= g @store/current)
+    (when (and g (not= g @store/current) (some? js/history.state)
                (= "reload" (some-> (js/performance.getEntriesByType "navigation") first .-type)))
       (.replaceState js/history nil "" "#/")))
   (read-route!))
@@ -293,7 +295,7 @@
 ;; --- physics (kintale graph.cljs pattern: d3-force driven by us) -------------
 
 (defonce sim-state (atom {:sim nil :sig nil}))
-(declare vb fit-all! grounds-memo home-map)   ; the viewport and framing, defined with the pan/zoom code below
+(declare vb fit-all! fit-unless-moved! grounds-memo home-map)   ; the viewport and framing, defined with the pan/zoom code below
 ;; id -> {:x :y :node} — what renders subscribe to. AT SCALE (2026-11-20): a
 ;; tick no longer re-renders the map through React (500 nodes ran at 6 fps):
 ;; it writes the moved nodes and edges straight into the svg (`draw-live!`),
@@ -583,6 +585,10 @@
 ;; a big graph's map as a star system: the arcs, orbits and sizes `build-hood!` laid out
 (defonce ^:private hood-marks (r/atom nil))
 (defonce ^:private zoom-max (atom 8000))   ; the farthest out the map zooms, graph units
+;; when the person last moved the view of the open graph's map (a zoom, a pan; performance.now ms), or nil:
+;; a framing that comes by itself, once a layout settles, never undoes it (`fit-unless-moved!`)
+(defonce ^:private own-view (atom nil))
+(defn- own-view! [] (reset! own-view (js/performance.now)))
 
 (defn- degree [kg id] (count (remove #(= :grounded-in (:type %)) (fold/edges-at kg id))))
 
@@ -1002,6 +1008,9 @@
             old (cond (:scene? @sim-state) (:at back {})
                       (and (:young @sim-state) (store/loading?)) {}
                       :else @positions)
+            ;; since when a move of the view is the person's say on this layout: a first
+            ;; one started again as its rows arrive counts from its first start
+            since (or (when (and (:young @sim-state) (store/loading?)) (:since @sim-state)) (js/performance.now))
             ;; never a layout from heaped or NaN spots: the first layout's, framed whole
             old (if (degenerate? (map live (vals old)))
                   (do (when ^boolean goog.DEBUG (js/console.warn "loretile: map spots heaped or NaN — laid out anew"))
@@ -1148,7 +1157,7 @@
           (.on sim "end.publish" publish!)
           (publish!))
         (reset! zoom-max 8000)
-        (reset! sim-state {:sim sim :sig sig :young (empty? known)})
+        (reset! sim-state {:sim sim :sig sig :young (empty? known) :since since})
         (.on sim "end.young" #(when (identical? sim (:sim @sim-state)) (swap! sim-state assoc :young false)))
         ;; the view as it was before the scene (a scene's zoom framed its few nodes);
         ;; every node back where it stood: a cool start, so the map stays as it was
@@ -1164,9 +1173,10 @@
         ;; a graph seen for the first time (nothing survives from the old
         ;; positions) opens framed whole, not at 1:1 on its middle
         ;; framed once the layout has SETTLED — a timer framed a layout
-        ;; still spreading, and the frame came out too small
+        ;; still spreading, and the frame came out too small — and never over the
+        ;; view the person has zoomed or panned to meanwhile (up to 5 s)
         (when (and (seq ids) (not-any? #(contains? old %) ids))
-          (.on sim "end.fit" (fn [] (.on sim "end.fit" nil) (fit-all! 90 true)))))))))
+          (.on sim "end.fit" (fn [] (.on sim "end.fit" nil) (fit-unless-moved! since 90 true)))))))))
 
 (defn- reheat! [] (some-> (:sim @sim-state) (.alphaTarget 0.3) (.restart)))
 (defn- cool! [] (some-> (:sim @sim-state) (.alphaTarget 0)))
@@ -1652,7 +1662,7 @@
 (defonce ^:private view-reset
   (add-watch store/current ::view-reset
              ;; the sim too: two graphs of the same ids and links have the same signature, and the new one was never laid out
-             (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! positions {}) (swap! sim-state assoc :sig nil) (reset! level nil)))))
+             (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! own-view nil) (reset! positions {}) (swap! sim-state assoc :sig nil) (reset! level nil)))))
 (defonce ^:private pointers (atom {}))   ; pointer-id -> [clientX clientY]
 (def ^:private min-w 200)
 ;; the farthest out: `zoom-max` (a big graph's neighbourhood can be wider than 8000)
@@ -1718,7 +1728,7 @@
                 (some-> (js/document.elementFromPoint x y) (.closest "[data-hit]") open-hit!)))))
       :else (reset! push 0))
     ;; a new level opens sized to the view as it was: this turn's zoom is spent on it
-    (when (and (= lv @level) (>= t @zoom-hold)) (swap! vb zoom-at px py factor))))
+    (when (and (= lv @level) (>= t @zoom-hold)) (own-view!) (swap! vb zoom-at px py factor))))
 
 (defn- wheel! [^js e]
   ;; a native listener ({passive false}), not React's — React marks wheel
@@ -1762,7 +1772,9 @@
                       [ax ay] at0
                       at (assoc at id [(+ ax (/ (* k dx) s)) (+ ay (/ (* k dy) s))])]
                   (reset! level-moved (unoverlap (keys at) at r e gap id)))))
-          (let [[[x0 y0]] (vals before) [[x1 y1]] (vals after)]
+          (let [[[x0 y0]] (vals before) [[x1 y1]] (vals after) [tx ty] @tap-from]
+            ;; past a tap's 6 px (`bg-up!`), or the rest of a pinch
+            (when-not (and tx (< (js/Math.hypot (- x1 tx) (- y1 ty)) 6)) (own-view!))
             (swap! vb #(assoc % :cx (- (:cx %) (* k (- x1 x0))) :cy (- (:cy %) (* k (- y1 y0)))))))
         ;; two fingers: pinch about the midpoint, and the midpoint's drift pans
         2 (let [[[ax0 ay0] [bx0 by0]] (vals before) [[ax1 ay1] [bx1 by1]] (vals after)
@@ -3478,10 +3490,17 @@
     (when (seq pts)
       (reset! vb (if readable? (frame-readable pts nil 1) (framed-clear pts pad))))))
 
+(defn- fit-unless-moved!
+  "`fit-all!`, unless the person has moved the view since `since` (`own-view`)."
+  [since & args]
+  (when-not (some-> @own-view (> since)) (apply fit-all! args)))
+
 (defn- fit!
   "«Fit» and the key 0: everything shown in view — at a galaxy or the universe,
-   its picture fitted again (`framed`)."
+   its picture fitted again (`framed`). While a first layout still runs, the
+   one that ends it may follow: the person asked for all of it."
   []
+  (reset! own-view nil)
   (if (and @level (big? (store/kg)))
     (do (reset! framed nil) (swap! vb update :w * 1.000001))
     (fit-all! 90)))
@@ -3843,7 +3862,9 @@
    node (the empty state has none), so mount alone would miss it."
   [kg]
   (let [^js el (js/document.querySelector ".map-wrap svg.graph")
-        w (if el (.-clientWidth el) 900)
+        ;; hidden (the assistant maximised) it is 0 wide: it keeps the width it had —
+        ;; 0 froze the page for good at its next render (the grid's `loop`, 2026-12-26)
+        w (or (some-> el .-clientWidth (as-> n (when (pos? n) n))) @canvas-w)
         h (if el (max 400 (.-clientHeight el)) 560)]
     (look-for-tour!)
     (when el
@@ -4048,7 +4069,7 @@
                                     ;; the blueprint's grid pans and zooms with the map (a cell 28 units, never under 14 px)
                                     (when-let [{:keys [cx cy w h]} @vb]
                                       (let [k (/ (or @canvas-w 900) (max 1 w))
-                                            g (loop [g (* 28 k)] (if (< g 14) (recur (* 2 g)) g))
+                                            g (loop [g (* 28 k)] (if (< 0 g 14) (recur (* 2 g)) g))
                                             off #(str (- g (mod (* % k) g)) "px")]
                                         {"--grid" (str g "px") "--grid-x" (off (- cx (/ w 2))) "--grid-y" (off (- cy (/ h 2)))})))
                       :viewBox (when-let [{:keys [cx cy w h]} @vb]
@@ -6920,7 +6941,7 @@
                                             (forget-places!)
                                             (reset! layout-mode next)
                                             (try (.setItem js/localStorage layout-key (name next)) (catch :default _ nil))
-                                            (js/setTimeout #(fit-all! 90) 900)))}
+                                            (js/setTimeout (partial fit-unless-moved! (js/performance.now) 90) 900)))}
      [icons/icon (if layers? :rows :graph)]])))
 
 (defn- hide-included-btn

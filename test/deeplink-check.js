@@ -120,6 +120,20 @@ const enc = encodeURIComponent;
     check(/не найден/.test(await p.$eval('.panel', (e) => e.textContent).catch(() => '')), 'and says the node is not there');
     await p.close();
 
+    // a link followed, the page loaded anew while its graph is still on its way: the link is opened, not lost
+    // (2026-12-26: the tab came back on the graph it was on before)
+    p = await fresh();
+    await p.goto(graphLink, { waitUntil: 'networkidle0' });
+    await on(p, A); await sleep(600);
+    await Promise.all([p.waitForNavigation({ waitUntil: 'load' }), p.evaluate((b) => { window.fetch = () => new Promise(() => {}); location.hash = '#/g/' + encodeURIComponent(b) + '/c/n1'; setTimeout(() => location.reload(), 300); }, B)]);
+    check(await on(p, B), 'a link followed, the server slow, the page reloaded: the linked graph all the same — ' + await current(p));
+    await p.waitForSelector('.panel-head h2', { timeout: 5000 }).catch(() => {});
+    check(await popup(p) === 'Бета один', 'and its node\'s popup: ' + await popup(p));
+    // … a reload of a place the map stood at keeps the tab's own graph, as before
+    await p.evaluate((g) => { sessionStorage.clear(); localStorage.setItem('loretile-graph', `"${g}"`); }, A); await p.reload({ waitUntil: 'networkidle0' });
+    check(await on(p, A), 'a reload after the tab\'s graph changed under it: the tab\'s — ' + await current(p));
+    await p.close();
+
     // ---- an example: its read-only original ----
     p = await fresh();
     await p.goto(app.base + '#/g/' + enc(DEMO), { waitUntil: 'networkidle0' });

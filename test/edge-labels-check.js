@@ -58,7 +58,7 @@ const survey = (page) => page.evaluate(() => {
   const svg = document.querySelector('svg.graph');
   const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
   const shown = (el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
-  const labels = [...svg.querySelectorAll('.edge-text')].map((el, i) => ({ i, text: el.textContent, shown: shown(el), ...box(el) }));
+  const labels = [...svg.querySelectorAll('.edge-text')].map((el, i) => ({ i, text: el.textContent, shown: shown(el), why: el.getAttribute('class') + (el.hasAttribute('data-hover') ? ' hovered' : ''), ...box(el) }));
   const circles = [...svg.querySelectorAll('.node:not(.node-ghost) .node-body')].map((c) => { const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, rad: r.width / 2 }; });
   const titles = [...svg.querySelectorAll('.node:not(.node-ghost) .node-label, .sel-label')].filter((t) => t.textContent && shown(t)).map((t) => ({ text: t.textContent, ...box(t) }));
   const nodes = [...svg.querySelectorAll('.node:not(.node-ghost)')];
@@ -71,10 +71,26 @@ const meets = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 const onCircle = (b, c) => { const dx = c.x - Math.max(b.l, Math.min(c.x, b.r)), dy = c.y - Math.max(b.t, Math.min(c.y, b.b)); return dx * dx + dy * dy < c.rad * c.rad; };
 
 async function settle(page) {
-  const at = () => page.evaluate(() => [...document.querySelectorAll('svg.graph .node')].map((n) => n.getAttribute('transform')).join());
+  const at = () => page.evaluate(() => [document.querySelector('svg.graph').getAttribute('viewBox'), ...[...document.querySelectorAll('svg.graph .node')].map((n) => n.getAttribute('transform'))].join());
   let a = await at();
   for (let i = 0, still = 0; i < 40 && still < 2; i++) { await sleep(500); const b = await at(); still = a === b ? still + 1 : 0; a = b; }
   await sleep(300);
+}
+
+// a tap on the map's bare ground, wherever the view stands: nothing is selected then. (5, 300) was
+// ground only while the framing had left it free: a node panned there by the popup before was selected
+async function deselect(page) {
+  await settle(page);
+  const at = await page.evaluate(() => {
+    const svg = document.querySelector('svg.graph'), r = svg.getBoundingClientRect();
+    for (let y = r.top + 40; y < r.bottom; y += 20) for (let x = r.left + 5; x < r.right; x += 20) {
+      if ([[0, 0], [12, 0], [-4, 0], [0, 12], [0, -12]].every(([a, b]) => document.elementFromPoint(x + a, y + b) === svg)) return [x, y];
+    }
+    return null;
+  });
+  if (!at) throw new Error('no bare ground on the map');
+  await page.mouse.click(at[0], at[1]);
+  await page.waitForFunction(() => !document.querySelector('svg.graph .node.selected'), { timeout: 10000 });
 }
 
 async function judge(page, where) {
@@ -84,7 +100,7 @@ async function judge(page, where) {
   const shown = s.labels.filter((l) => l.shown);
   check(s.above, `${where}: the relation names are the top layer, above every node`);
   check(s.labels.length === s.edges && s.edges > 0, `${where}: every relation has its name (${s.labels.length} names, ${s.edges} relations)`);
-  check(shown.length === 0, `${where}: nothing selected, no name is shown (${shown.length} shown)`);
+  check(shown.length === 0, `${where}: nothing selected, no name is shown (${shown.length} shown${shown.length ? ': ' + shown.map((l) => `${l.text} ${l.why}`).join(', ') + '; at the pointer: ' + await page.evaluate(() => { const e = document.elementFromPoint(5, 300); return e && e.outerHTML.slice(0, 200); }) : ''})`);
   // the hidden ones show while one of their ends is hovered
   const seen = new Set(s.labels.filter((l) => l.shown).map((l) => l.i));
   const hidden = s.labels.length - seen.size;
@@ -128,7 +144,7 @@ async function selected(page, where, title, pair) {
   check(shown.length === lit && lit > 0, `${where}, «${title}» selected: only its own links name their relation (${shown.length} names, ${lit} links of it)`);
 
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/edge-labels-${title}.png` });
-  await page.mouse.click(5, 300); await sleep(300);
+  await deselect(page); await sleep(300);
 }
 
 (async () => {
@@ -160,7 +176,7 @@ async function selected(page, where, title, pair) {
   if (sel) { await page.mouse.click(sel[0], sel[1]); await sleep(800); }
   check(sel && /\/c\//.test(await page.evaluate(() => location.hash)), 'a shown name, tapped, opens its relation');
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
-  await page.mouse.click(5, 300); await sleep(300);
+  await deselect(page); await sleep(300);
 
   // a scene: the order service and two steps around it
   await page.evaluate(() => window.loretileSceneStep('{:step "expand" :id "order" :depth 2}'));
