@@ -34,9 +34,10 @@
             [loretile.server.typed-update-test]
             [loretile.server.validate-test]
             [loretile.server.vault-test]
-            [loretile.server.versions-test]))
+            [loretile.server.versions-test]
+            [loretile.server.waiting-test]))
 
 (defn -main [& _]
-  (let [{:keys [fail error]} (run-tests 'loretile.llm-wire-test 'loretile.tool-specs-test 'loretile.server.access-test 'loretile.server.active-role-test 'loretile.server.addons-test 'loretile.server.cache-test 'loretile.server.cards-test 'loretile.server.conversations-test 'loretile.server.delegation-test 'loretile.server.drafts-test 'loretile.server.packages-test 'loretile.server.processes-test 'loretile.server.projection-test 'loretile.server.releases-test 'loretile.server.review-test 'loretile.server.events-test 'loretile.server.files-test 'loretile.server.graphs-test 'loretile.server.home-test 'loretile.server.kpi-test 'loretile.server.include-test 'loretile.server.includes-test 'loretile.server.llm-cap-test 'loretile.server.main-test 'loretile.server.oidc-test 'loretile.server.people-test 'loretile.server.scenes-test 'loretile.server.sessions-test 'loretile.server.schema-test 'loretile.server.typed-update-test 'loretile.server.validate-test 'loretile.server.vault-test 'loretile.server.versions-test 'loretile.server.session-memory-test)]
+  (let [{:keys [fail error]} (run-tests 'loretile.llm-wire-test 'loretile.tool-specs-test 'loretile.server.access-test 'loretile.server.active-role-test 'loretile.server.addons-test 'loretile.server.cache-test 'loretile.server.cards-test 'loretile.server.conversations-test 'loretile.server.delegation-test 'loretile.server.drafts-test 'loretile.server.packages-test 'loretile.server.processes-test 'loretile.server.projection-test 'loretile.server.releases-test 'loretile.server.review-test 'loretile.server.events-test 'loretile.server.files-test 'loretile.server.graphs-test 'loretile.server.home-test 'loretile.server.kpi-test 'loretile.server.include-test 'loretile.server.includes-test 'loretile.server.llm-cap-test 'loretile.server.main-test 'loretile.server.oidc-test 'loretile.server.people-test 'loretile.server.scenes-test 'loretile.server.sessions-test 'loretile.server.schema-test 'loretile.server.typed-update-test 'loretile.server.validate-test 'loretile.server.vault-test 'loretile.server.versions-test 'loretile.server.waiting-test 'loretile.server.session-memory-test)]
     (shutdown-agents)
     (System/exit (if (zero? (+ fail error)) 0 1))))

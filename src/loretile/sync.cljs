@@ -96,17 +96,24 @@
    its time at 50 kB/s. A release's import is one of the rest: its dialog
    stays up until the answer, and 40 000 nodes take 20 s."
   [url ^js body]
-  (+ (cond (and (string? body) (re-find #":op \"(stamp|status)\"|:stamp true" body)) 5000
+  (+ (cond (or (= "api/waiting" url) (and (string? body) (re-find #":op \"(stamp|status)\"|:stamp true" body))) 5000
            (re-find #"^api/(files|session|graph/(copy|events|view|include|publish|delete|create-pinned|release-(?!import)[a-z]+))$" url) 600000
            :else 120000)
      (quot (or (.-length body) (.-size body) (.-byteLength body) 0) 50)))
+
+(declare lost!)
+
+(defn- for-another "The refusal of a page served for another person than is signed in now, in the reader's words." []
+  (js/Response. (i18n/t :ui/error-another-person) #js {:status 401}))
 
 (defonce ^{:private true :doc "`fetch` itself does for EVERY request of the page what no caller can forget:
   a time limit (`limit-ms`) where it names none — no answer in time fails as a
   server out of reach does — and, to this site alone, X-Loretile: what tells
   the server the app's own request from another site's page
-  (main/from-another-site?). One it refuses as such all the same is said on
-  the screen: nothing on this page would work."}
+  (main/from-another-site?), and whom this page was served for (main/for-another?).
+  One it refuses as such all the same is said on the screen: nothing on this
+  page would work. Once somebody else signed in here nothing is asked any more:
+  every request gets that same refusal at once, until the page is loaded anew."}
   limited
   (let [f js/window.fetch
         ;; an address someone typed (a model provider's) may be none at all: fetch says so
@@ -116,14 +123,20 @@
             (let [signal (some-> opts .-signal)
                   ^js o (js/Object.assign #js {} opts)]
               (when-not signal (set! (.-signal o) (js/AbortSignal.timeout (limit-ms (str url) (or (.-body o) "")))))
-              (when (ours? url) (set! (.-headers o) (doto (js/Headers. (.-headers o)) (.set "X-Loretile" "1"))))
-              (-> (.call f js/window url o)
+              (when (ours? url) (set! (.-headers o) (doto (js/Headers. (.-headers o)) (.set "X-Loretile" (:id store/signed-in "1")))))
+              (-> (if (and (:another-person? @store/lost) (ours? url)) (js/Promise.resolve (for-another)) (.call f js/window url o))
                   (.then (fn [^js r]
-                           (when (and (= 403 (.-status r)) (ours? url))
+                           (if-not (and (#{401 403} (.-status r)) (ours? url))
+                             r
+                             ;; known before the caller reads it
                              (-> (.text (.clone r))
-                                 (.then #(when (= "a write from another site" %) (reset! store/last-error {:error :another-site})))
-                                 (.catch (fn [_]))))
-                           r))
+                                 (.then #(case %
+                                           "a write from another site" (do (reset! store/last-error {:error :another-site}) r)
+                                           "another person is signed in" (do (swap! store/lost assoc :another-person? true)
+                                                                             (lost! (ex-info % {:status 401}))
+                                                                             (for-another))
+                                           r))
+                                 (.catch (fn [_] r))))))
                   (.catch (fn [^js e] (throw (if (and (not signal) (= "TimeoutError" (.-name e))) (js/TypeError. "no answer in time") e))))))))
     true))
 

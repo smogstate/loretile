@@ -25,7 +25,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
-const { startApp, live } = require('./lib/app');
+const { startApp, live, pressAt } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -270,12 +270,10 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     // an action that asks nothing, answered at once: pressed twice it runs once (loretile.final), by mouse and by touch
     for (const [how, vp] of [['mouse at 1280', { width: 1280, height: 900 }], ['touch at 390', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
       await page.setViewport(vp); await at(page, 's1'); await page.reload({ waitUntil: 'networkidle0' }); await page.waitForSelector('.addon-action[data-action="where-is-it"]', { timeout: 10000 }); await sleep(1500);
-      const p = await page.$eval('.addon-action[data-action="where-is-it"]', (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
-      const runs = () => got.filter((x) => x.d.action === 'where-is-it').length, was = runs(), t = Date.now();
-      const press = () => (vp.hasTouch ? page.touchscreen.tap(...p) : page.mouse.click(...p));
-      await press(); await sleep(Math.max(0, 300 - (Date.now() - t))); await press();
-      const ms = Date.now() - t; await sleep(1500);
-      check(runs() === was + 1, `${how}: an action pressed twice (${ms} ms) runs once: ${runs() - was}`);
+      const p = await page.$eval('.addon-action[data-action="where-is-it"]', (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      const runs = () => got.filter((x) => x.d.action === 'where-is-it').length, was = runs();
+      const at1 = await pressAt(page, p); await pressAt(page, p, { at: at1 + 300 }); await sleep(1500);
+      check(runs() === was + 1, `${how}: an action pressed twice, 300 ms apart, runs once: ${runs() - was}`);
     }
   } finally {
     await browser.close();

@@ -1,124 +1,288 @@
 # Every push to master becomes a release 0.{commits from root}.{tags on this
-# commit}: the commit is tagged first, then gated (make test smoke) and the
-# image — the app with its server (Dockerfile), the one thing released — goes
-# to ghcr.io as :<version> and :latest. The GitHub release names it.
-# A pull request to master runs the same gates and builds the image, but
-# tags, pushes and releases nothing.
+# commit} — once every gate is green, and nothing of it before: no tag, no
+# image, no :latest, no GitHub release.
+#   gates    make test smoke, and the image (the app with its server: Dockerfile)
+#   build    what the browser checks run on, built once: the dev build of the
+#            app, the engines and the embedding model, the server's classes, the fonts
+#   checks   every test/*-check.js over that build, in parts of about equal length (test/checks.js)
+#   count    each check ran in one part, once
+#   release  the tag, the image the gates built to ghcr.io as :<version> and
+#            :latest, and the GitHub release that names it
+# A pull request to master runs the same gates and releases nothing. So does a
+# trial: a push to the branch ci-trial, or a run started by hand (Actions → Build
+# release → Run workflow) without «release» ticked.
 name: Build release
 
 on:
   push:
-    branches: [master]
+    branches: [master, ci-trial]
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release master when every gate is green (else a trial)
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
-  # releases one after another; a pull request only against its own newer runs
-  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'build-release' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # releases one after another; anything else only against its own newer runs
+  group: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.release) && 'build-release' || github.ref }}
+  cancel-in-progress: ${{ !(github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.release)) }}
+
+defaults:
+  run:
+    shell: bash   # with pipefail
 
 jobs:
-  release:
+  gates:
     # public mirror only — loretile-private pushes many times a day and
-    # would burn its Actions minutes
+    # would burn its Actions minutes (what needs this job is skipped with it)
     if: github.repository == 'smogstate/loretile'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Version and tag
+      # releases run one after another, so nothing takes this version before the tag does
+      - name: Version
         id: v
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             echo "version=pr-${{ github.event.number }}" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          commits=$(git rev-list --count HEAD)
-          tags=$(git tag --points-at HEAD | wc -l)
-          version="0.${commits}.${tags}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$version" -m "Release $version"
-          git push origin "refs/tags/$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version=0.$(git rev-list --count HEAD).$(git tag --points-at HEAD | wc -l)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v7
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
 
-      - uses: actions/setup-java@v6
+      - &java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
 
-      - uses: actions/cache@v6
+      - &m2
+        uses: actions/cache@v6
         with:
           path: ~/.m2/repository
           key: m2-${{ hashFiles('shadow-cljs.edn', 'server/deps.edn') }}
 
-      # the smoke boots the bundle behind the server (Clojure CLI)
-      - name: Clojure CLI
+      # the server's class path (the smoke, the compile) comes from the Clojure CLI
+      - &clojure
+        name: Clojure CLI
         run: |
           curl -sfLO https://github.com/clojure/brew-install/releases/download/1.12.6.1673/linux-install.sh
           chmod +x linux-install.sh && sudo ./linux-install.sh
 
-      # the server's dependencies resolved ONCE, before the smoke asks for its classpath: the
+      # the server's dependencies resolved ONCE, before anything asks for its classpath: the
       # resolver can crash on a fresh machine (2026-12-21, «HashMap$Node cannot be cast to
-      # HashMap$TreeNode» failed 0.122.0's first build) — retried here, the smoke then reads
+      # HashMap$TreeNode» failed 0.122.0's first build) — retried here, the rest then reads
       # the cached classpath (server/.cpcache) and resolves nothing
-      - name: Server dependencies
+      - &deps
+        name: Server dependencies
         working-directory: server
         run: |
           for i in 1 2 3; do clojure -P && clojure -Spath > /dev/null && exit 0; echo "resolving failed (try $i), again"; sleep 5; done; exit 1
 
-      - run: npm ci
+      - &npm
+        run: npm ci
 
       - name: Test, build, smoke
-        run: make test smoke VERSION=${{ steps.v.outputs.version }}
+        run: make test smoke
 
-      # the image IS the release: a push that fails fails the build (and drops its tag)
+      # the image IS the release: built here, pushed by `release` as it stands
+      - name: Image
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          docker build --build-arg VERSION="$V" -t "loretile:$V" .
+          docker save "loretile:$V" | zstd -T0 -q -o image.tar.zst
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: image.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true   # a run started again by hand
+
+  build:
+    if: github.repository == 'smogstate/loretile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - *node
+      - *java
+      - *m2
+      - *clojure
+      - *deps
+      - *npm
+      - name: The app (a dev build), the engines, the model
+        run: make engines && npx shadow-cljs compile app
+      - name: The server's classes
+        run: node test/checks.js --build out/server
+      # the checks measure titles and forms, in the fonts they were written with: Noto Sans (without
+      # it system-ui is DejaVu Sans, 8 % wider), DejaVu Sans Mono for code
+      - name: Fonts
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-noto-core fonts-dejavu-core fonts-dejavu-mono
+          mkdir -p out/fonts && cp /usr/share/fonts/truetype/noto/NotoSans-*.ttf /usr/share/fonts/truetype/dejavu/*.ttf out/fonts/
+      # how long each check took in the last green run (`count` keeps it): the parts are split by it, or by
+      # the checks' sizes when there is none. Read once, here: every part must split by the same
+      - uses: actions/cache/restore@v6
+        with:
+          path: count.txt
+          key: check-times-${{ github.run_id }}
+          restore-keys: check-times-
+      - name: Pack   # -h: the server's jars are links into ~/.m2
+        run: |
+          touch count.txt && mv count.txt out/times.txt
+          tar -ch public/js public/models node_modules out/server out/fonts out/times.txt | zstd -T0 -q -o checks.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checks-build
+          path: checks.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  checks:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false   # every part to its end: a red run names all that is red
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]   # with `gates` 17 jobs at once, of 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - *java
+      - uses: actions/download-artifact@v8
+        with:
+          name: checks-build
+      - name: Unpack
+        run: |
+          tar -x --zstd -f checks.tar.zst && rm checks.tar.zst
+          mkdir -p ~/.local/share/fonts && mv out/fonts ~/.local/share/fonts/checks
+          fc-match system-ui | grep '^NotoSans-Regular'
+          google-chrome --version
+      - name: Checks
+        env:
+          J: 2
+        run: node test/checks.js --server out/server --part ${{ matrix.part }}/${{ strategy.job-total }} --times out/times.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: summary-${{ matrix.part }}
+          path: out/checks/summary.txt
+          retention-days: 5
+          overwrite: true
+      # what a red part leaves: its logs, and packed (their names are no artifact's) the failed
+      # checks' folders (test/lib/tmp.js: server config and databases, browser profile — all made up)
+      - if: failure() || cancelled()
+        run: tar -c --zstd -f out/checks/folders.tar.zst .tmp
+      - if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failed-${{ matrix.part }}
+          path: out/checks
+          retention-days: 5
+          overwrite: true
+
+  count:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: summary-*
+          path: summaries
+      - name: Every check, in one part, once
+        run: |
+          node test/checks.js --count summaries > count.txt || red=1
+          cat count.txt; { echo '```'; cat count.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit ${red:-0}
+      - uses: actions/cache/save@v6
+        with:
+          path: count.txt
+          key: check-times-${{ github.run_id }}
+
+  release:
+    # green only: failed, cancelled (a part out of time too) and skipped are each not «success»
+    needs: [gates, checks, count]
+    if: >-
+      github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.release)
+      && needs.gates.result == 'success' && needs.checks.result == 'success' && needs.count.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      V: ${{ needs.gates.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+
       - name: Log in to ghcr.io
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Image
+      - name: Tag
+        id: tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$V" -m "Release $V"
+          git push origin "refs/tags/$V"
+
+      # a push that fails fails the release (and drops its tag); :latest moves last — and never back:
+      # an older run started again after a newer release leaves it where it is
+      - name: Release
         env:
-          V: ${{ steps.v.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker build --build-arg VERSION="$V" -t "$image:$V" -t "$image:latest" .
-          if [ "${{ github.event_name }}" != pull_request ]; then
-            docker push "$image:$V"
-            docker push "$image:latest"
-          fi
+          zstd -dc image.tar.zst | docker load
+          docker tag "loretile:$V" "$image:$V"
+          printf 'Image: `%s:%s`\n\n    docker run -p 8080:8080 -v loretile:/var/lib/loretile -e LORETILE_CONFIG=file:///… %s:%s\n' \
+            "$image" "$V" "$image" "$V" > notes.md
+          docker push "$image:$V"
+          newest=$(git ls-remote --tags --refs origin '0.*' | sed 's|.*refs/tags/||' | sort -V | tail -1)
+          [ "$newest" = "$V" ] && latest=true || { latest=false; echo "$newest is newer: latest stays there"; }
+          gh release create "$V" --verify-tag --title "Loretile $V" --notes-file notes.md --generate-notes --latest=$latest
+          if $latest; then docker tag "loretile:$V" "$image:latest"; docker push "$image:latest"; fi
 
-      - name: Release
-        if: github.event_name != 'pull_request'
+      - name: Drop the tag of a failed release
+        if: (failure() || cancelled()) && steps.tag.outcome == 'success'   # its own tag, never one that was there
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
-        run: |
-          printf 'Image: `ghcr.io/%s:%s`\n\n    docker run -p 8080:8080 -v loretile:/var/lib/loretile -e LORETILE_CONFIG=file:///… ghcr.io/%s:%s\n' \
-            "${GITHUB_REPOSITORY,,}" "$V" "${GITHUB_REPOSITORY,,}" "$V" > notes.md
-          gh release create "$V" --verify-tag --title "Loretile $V" --notes-file notes.md --generate-notes
-
-      - name: Drop the tag of a failed build
-        if: failure() && github.event_name != 'pull_request' && steps.v.outputs.version != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
         run: |
           gh release delete "$V" --yes 2>/dev/null || true
           git push origin ":refs/tags/$V" || true

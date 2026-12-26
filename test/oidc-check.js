@@ -3,8 +3,11 @@
 // OAuth2 access token ([:auth :bearer]: Authorization: Bearer <JWT> the IdP
 // signed). A fake IdP here: discovery, authorize, token (checking the client
 // secret and the PKCE verifier), JWKS — RS256 with a real key.
+// ONE PERSON PER PAGE: two people, one browser, two tabs — a page left open is
+// refused everything once somebody else signs in, and stops asking.
 // Usage: node test/oidc-check.js (it starts the server: test/lib/app.js)
 const http = require('http');
+const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
@@ -29,6 +32,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     exp: Math.floor(Date.now() / 1000) + 600, ...extra });
 
   // the fake IdP
+  let who = {};   // the claims of the person who signs in next (none: Robert P)
   const codes = new Map();   // code → {nonce, challenge, redirect}
   const seen = { tokenAuth: null, verifierOk: null };
   const idp = http.createServer((req, res) => {
@@ -50,7 +54,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
         seen.tokenAuth = req.headers.authorization;
         seen.verifierOk = c && b64(crypto.createHash('sha256').update(f.get('code_verifier')).digest()) === c.challenge;
         if (!c || !seen.verifierOk || req.headers.authorization !== 'Basic ' + Buffer.from('loretile:s3cret').toString('base64')) return json({ error: 'invalid_grant' }, 400);
-        json({ access_token: 'opaque', token_type: 'Bearer', id_token: jwt(claims({ nonce: c.nonce })) });
+        json({ access_token: 'opaque', token_type: 'Bearer', id_token: jwt(claims({ nonce: c.nonce, ...who })) });
       });
       return;
     }
@@ -60,7 +64,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
 
   const app = await startApp({ port: appPort, demos: true,
     config: `:auth {:oidc true :bearer true :public-url "http://localhost:${appPort}" :issuer "${ISS}" :client-id "loretile" :client-secret "s3cret"
-            :roles-claim "cognito:groups" :logout-url "${ISS}/logout?client_id=loretile"}` });
+            :roles-claim "cognito:groups" :new-graph-access :none :logout-url "${ISS}/logout?client_id=loretile"}` });
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
     // nobody signed in: the API answers nobody
@@ -152,9 +156,9 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     const G1 = 'urn:test:oidc:held';
     await page.evaluate((g) => loretile.sync.duplicate_BANG_('urn:loretile:demo:platform', g, 'Платформа'), G1); await sleep(800);
     await page.goto(BASE + '#/g/' + encodeURIComponent(G1) + '/c/team-payments', { waitUntil: 'networkidle0' }); await sleep(1000);
-    const field = () => page.evaluateHandle(() => document.querySelector('.node-props .field-name[data-field="channel"]')?.closest('.field-head').nextElementSibling);
-    const typed = async (v) => { const f = await field(); await f.focus(); await f.evaluate((e) => e.select()); await page.keyboard.type(v); await page.keyboard.press('Enter'); };
-    const value = async () => (await field()).evaluate((e) => e && e.value);
+    const field = (pg = page) => pg.evaluateHandle(() => document.querySelector('.node-props .field-name[data-field="channel"]')?.closest('.field-head').nextElementSibling);
+    const typed = async (v, pg = page) => { const f = await field(pg); await f.focus(); await f.evaluate((e) => e.select()); await pg.keyboard.type(v); await pg.keyboard.press('Enter'); };
+    const value = async (pg = page) => (await field(pg)).evaluate((e) => e && e.value);
     check(await value() === '#team-payments', 'a graph of their own, a field of a node open');
     const banner = () => page.$eval('div.error', (e) => e.textContent).catch(() => '');
     const kept = () => page.evaluate(() => localStorage.getItem('loretile-unsaved') || '');
@@ -171,14 +175,14 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     await sleep(1500);
     check(!(await page.$('.node-props .unsaved-mark')) && /"channel" "#team-one"/.test(await page.evaluate(() => loretileLog())), 'its «Повторить» saves it');
 
-    // «Выйти» clears what this device kept
+    // «Выйти» leaves what this device kept to its author
     await page.evaluate(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('graph/append') ? Promise.reject(new TypeError('offline')) : f(u, o)); });
     await typed('#team-two'); await sleep(800);
     check(/#team-two/.test(await kept()), 'an edit held on this device');
     await page.click('header .account-btn'); await sleep(300);
     await Promise.all([page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), page.evaluate(() => document.querySelector('.account-menu .nav-sign-out, .account-menu [role=menuitem]:last-child').click())]);
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
-    check(await kept() !== '' && !/#team-two/.test(await kept()), 'signed out: nothing kept of it: ' + await kept());
+    check(/#team-two/.test(await kept()), 'signed out and in again: the edit still waits for its author');
     const cookie2 = `__Host-loretile-session=${(await page.cookies()).find((c) => c.name === '__Host-loretile-session').value}`;
 
     // signing out ends the session
@@ -192,6 +196,106 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     check(out[0] === 200 && out[1] === ISS + '/logout?client_id=loretile', `sign out: 200, to [:auth :logout-url] (${out.join(' ')})`);
     const after = await fetch(BASE + 'api/graphs', { headers: { cookie: cookie2 } });
     check(after.status === 401, `the old cookie no longer signs anyone in (${after.status})`);
+
+    // --- one person per page: Anna's page stays open, she signs out in another tab and Boris signs in there ---
+    const ctx = await browser.createBrowserContext();
+    const HERS = 'urn:test:oidc:hers', DEMO = 'urn:loretile:demo:platform';
+    const newTab = async (c = ctx) => {
+      const pg = await c.newPage();
+      pg.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+      await pg.setViewport({ width: 1280, height: 900 });
+      await pg.evaluateOnNewDocument(() => {
+        localStorage.setItem('loretile-locale', 'ru');
+        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+      });
+      return pg;
+    };
+    const go = async (pg, hash) => { await pg.goto(BASE + hash, { waitUntil: 'networkidle0' }); await sleep(1200); };
+    const signIn = async (pg, name, hash) => { who = { sub: 'sub-' + name, name, email: name.toLowerCase() + '@acme.com' }; await go(pg, hash); };
+    const signOut = async (pg) => { await pg.click('header .account-btn'); await sleep(300);
+      await Promise.all([pg.waitForNavigation({ waitUntil: 'load' }).catch(() => {}), pg.click('.account-menu .nav-sign-out')]); };
+    const nameOn = (pg) => pg.$eval('header .header-user .account-btn', (e) => e.getAttribute('aria-label')).catch(() => '');
+    const heldBy = (pg) => pg.evaluate(() => cljs.core.pr_str(cljs.core.deref(loretile.store.unsaved)));
+    const sittings = (pg) => pg.evaluate(() => cljs.core.pr_str(loretile.session.past()) + document.querySelector('.chat').textContent);
+    const until = async (f, ms) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) if (await f()) return true; return false; };
+    const MSG = '.gpopup .conv-new-form textarea';
+
+    const left = await newTab();
+    await signIn(left, 'Anna', '#/graphs');
+    await left.evaluate((d, g) => loretile.sync.duplicate_BANG_(d, g, 'Платформа Анны'), DEMO, HERS); await sleep(800);
+    await go(left, '#/chat');
+    await left.type('.composer textarea', 'Слова Анны ассистенту'); await left.keyboard.press('Enter'); await sleep(2000);
+    await go(left, '#/g/' + encodeURIComponent(HERS) + '/c/team-payments');
+    await left.evaluate(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('graph/append') ? Promise.reject(new TypeError('offline')) : f(u, o)); window.__back = () => { window.fetch = f; }; });
+    await typed('#hers', left); await sleep(800);
+    check(/#hers/.test(await heldBy(left)), 'Anna\'s page: an edit not sent yet, of a graph only she may read');
+    await left.evaluate(() => window.__back());
+    await go(left, '#/g/' + encodeURIComponent(DEMO) + '/c/team-payments');
+    await left.waitForSelector('.gpopup .conv-start-btn', { timeout: 10000 }); await left.click('.gpopup .conv-start-btn');
+    await left.waitForSelector(MSG, { timeout: 5000 }); await left.type(MSG, 'Вопрос Анны');
+
+    const tab2 = await newTab();
+    await go(tab2, '#/graphs'); check(/Anna/.test(await nameOn(tab2)), 'another tab: Anna too');
+    await signOut(tab2);
+    await signIn(tab2, 'Boris', '#/chat');
+    check(/Boris/.test(await nameOn(tab2)) && !/#hers/.test(await heldBy(tab2)) && !/Слова Анны/.test(await sittings(tab2)),
+      'she signs out there, Boris signs in: neither her edit nor her sitting with the assistant is his');
+
+    const asked = []; left.on('request', (q) => { if (q.url().includes('/api/')) asked.push(q.url().replace(BASE, '')); });
+    await left.bringToFront(); await left.click('.gpopup .conv-new-form .conv-send');
+    const leftSays = () => left.$eval('div.error', (e) => e.textContent).catch(() => '');
+    check(await until(async () => /Сейчас вошёл другой человек/.test(await leftSays()), 12000), 'her page left open says somebody else is signed in: ' + await leftSays());
+    await sleep(1000);
+    const talks = await tab2.evaluate(async (g) => (await fetch('api/graph/conversations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: g, op: 'list' }) })).text(), DEMO);
+    check(/"conversations":/.test(talks) && !/Вопрос Анны/.test(talks), 'what she sent from it is not stored as Boris\'s' + (/Вопрос Анны/.test(talks) ? ': ' + talks.slice(0, 300) : ''));
+    check(await left.$eval(MSG, (e) => e.value).catch(() => '') === 'Вопрос Анны', '… and still stands on her screen');
+    asked.length = 0; await sleep(12000);
+    check(asked.length === 0, `it asks nothing any more, for longer than a pull (${asked.join(' ')})`);
+    check(/Anna/.test(await nameOn(left)) && await left.$$eval('div.error button.retry', (bs) => bs.map((b) => b.textContent).join()) === 'Загрузить страницу заново', 'no reload by itself: one button for it');
+    await left.screenshot({ path: path.join(__dirname, 'shot-oidc-other-person.png') });
+    await left.setViewport({ width: 390, height: 800 }); await sleep(300);
+    await left.screenshot({ path: path.join(__dirname, 'shot-oidc-other-person-phone.png') });
+    check(await left.evaluate(() => document.documentElement.scrollWidth <= 390), 'at 390 px the banner does not widen the page');
+    await left.setViewport({ width: 1280, height: 900 });
+    if (await left.$('div.error .sign-in-again')) await Promise.all([left.waitForNavigation({ waitUntil: 'networkidle0' }), left.click('div.error .sign-in-again')]);
+    await sleep(1200);
+    check(/Boris/.test(await nameOn(left)) && await leftSays() === '' && !/#hers/.test(await heldBy(left)), `loaded anew it is Boris's page (${await nameOn(left)})`);
+
+    await tab2.bringToFront(); await signOut(tab2);
+    await signIn(tab2, 'Anna', '#/g/' + encodeURIComponent(HERS) + '/c/team-payments');
+    check(/Anna/.test(await nameOn(tab2)) && await value(tab2) === '#hers' && !!(await tab2.$('.node-props .unsaved-mark')), `Anna signs in again: her edit is offered, not saved (${await value(tab2)})`);
+    if (await tab2.$('.node-props .unsaved-retry')) await tab2.click('.node-props .unsaved-retry');
+    await sleep(1500);
+    check(/"channel" "#hers"/.test(await tab2.evaluate((g) => loretileLog(g), HERS)), 'its «Повторить» saves it');
+    await go(tab2, '#/chat');
+    check(/Слова Анны/.test(await sittings(tab2)), '… and so is her sitting');
+
+    // --- the upgrade: what a browser kept under the keys all its people shared stays with every one of them,
+    // and with a storage that has no room for a copy ---
+    const before = async (fill) => {
+      const pg = await newTab(await browser.createBrowserContext());
+      await pg.goto(BASE + 'api/health');   // open to anyone: the site's storage before the app ran
+      await pg.evaluate((full) => {
+        const s = (at, text) => `{:at "${at}" :title "${text}" :msgs [{:who :user :text "${text}${full ? 'x'.repeat(100000) : ''}"}]}`;
+        localStorage.setItem('loretile-sessions', `{:current nil :archived [${s('2026-12-01T10:00:00.000Z', 'Старая беседа')}]}`);
+        localStorage.setItem('loretile-attempts', '[{:item "old"}]');
+        if (full) for (let n = 1 << 22; n > 20000; n >>= 1) { try { localStorage.setItem('fill-' + n, 'x'.repeat(n)); } catch (e) { /* the next, half of it */ } }
+      }, fill);
+      return pg;
+    };
+    const old = (pg) => pg.evaluate(() => [/Старая беседа/.test(cljs.core.pr_str(loretile.session.past())), /"old"/.test(cljs.core.pr_str(cljs.core.deref(loretile.learn.attempts)))].join());
+    const up = await before(false);
+    await signIn(up, 'Boris', '#/chat');
+    check(await old(up) === 'true,true', `after the upgrade Boris has the sittings and answers from before (${await old(up)})`);
+    await signOut(up); await signIn(up, 'Anna', '#/chat');
+    check(/Anna/.test(await nameOn(up)) && await old(up) === 'true,true', `… and Anna after him (${await old(up)})`);
+    const tight = await before(true);
+    await signIn(tight, 'Anna', '#/chat');
+    check(await old(tight) === 'true,true' && !(await tight.$('div.error')), `a storage with no room for a copy: all there, no banner (${await old(tight)})`);
+    await tight.type('.composer textarea', 'Новый вопрос'); await tight.keyboard.press('Enter'); await sleep(2000);
+    await go(tight, '#/chat'); await tight.reload({ waitUntil: 'networkidle0' }); await sleep(1200);
+    check(await old(tight) === 'true,true' && /Новый вопрос/.test(await sittings(tight)), `… after a new question and a reload too (${await old(tight)})`);
+
     // a callback nobody started is refused
     check((await fetch(BASE + 'auth/callback?code=x&state=forged', { redirect: 'manual' })).status === 403, 'a forged callback: 403');
   } finally {

@@ -5,26 +5,24 @@
 // server on a temp dir, the model scripted (the page's api/llm, OpenAI shape).
 // Usage: a built bundle in public/ (npm run dev / make release); node test/changeset-check.js
 require('./lib/tmp');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const { fakeModel } = require('./lib/fake-model');
-const { liveEval } = require('./lib/app');
+const { liveEval, freePort, classpath } = require('./lib/app');
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 8298;
-const BASE = `http://localhost:${PORT}/`;
 const TOKEN = 'cs-token-1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 (async () => {
+  const PORT = await freePort(), BASE = `http://localhost:${PORT}/`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-cs-'));
   fs.writeFileSync(path.join(dir, 'config.edn'), `{:server {:port ${PORT}} :app {:demos false} :llm {:url "http://127.0.0.1:9/none"}}`);
-  const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim();
-  const server = spawn('java', ['-cp', `${path.join(ROOT, 'server/src')}:${cp}`, 'clojure.main', '-m', 'loretile.server.main'], {
+  const server = spawn('java', ['-cp', classpath(), 'clojure.main', '-m', 'loretile.server.main'], {
     env: { ...process.env, LORETILE_CONFIG: 'file://' + path.join(dir, 'config.edn'), CHANGESETS_TOKEN: TOKEN,
            SERVER_PUBLIC_DIR: path.join(ROOT, 'public'), GRAPHS_URL: 'sqlite://' + path.join(dir, 'loretile.sqlite3') },
     stdio: ['ignore', 'ignore', 'inherit'],

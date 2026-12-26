@@ -164,6 +164,8 @@
               (re-matches #"#/kpi(\?.*)?" h) {:view :kpi}
               ;; conversations (2026-12-16): the person's own list; the open graph's own ones
               (= h "#/conversations") {:view :conversations}
+              ;; «Waiting for me» (the top bar's count): every graph's, no graph needed
+              (= h "#/waiting") {:view :waiting}
               ;; a server session's transcript page: its conversation and its trajectory (loretile.trajectory)
               (str/starts-with? h "#/sessions/") {:view :session :id (js/decodeURIComponent (subs h 11))}
               (= h "#/conversations/graph") {:view :graph-conversations}
@@ -6263,6 +6265,7 @@
                  {:label (t :ui/kpi) :icon :chart :run #(goto! "#/kpi")}
                  {:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
                  {:label (t :ui/conversations) :icon :chat :run #(goto! "#/conversations")}
+                 {:label (t :ui/waiting) :icon :inbox :run #(goto! "#/waiting")}
                  (when-not store/viewer? {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)})
                  {:label (t :ui/undo) :icon :back :hint "Ctrl+Z" :run #(undo-asked!)}
                  {:label (t :ui/redo) :icon :back :hint "Ctrl+Shift+Z" :run #(redo-asked!)}
@@ -6705,7 +6708,7 @@
        ;; server-first graphs (wiki/Graph-Store.md): the server's guard said no,
        ;; in its own words; or the server was out of reach and the edits went back
        :server-refused (t :ui/error-server-refused {"{why}" (error-text detail)})
-       :signed-out (t :ui/error-signed-out)
+       :signed-out (t (if (:another-person? @store/lost) :ui/error-another-person :ui/error-signed-out))
        :server-unreachable (t :ui/error-server-unreachable)
        :another-site (t :ui/error-another-site)
        ;; a view step the server could not replay: taken back (scene/ask!)
@@ -6889,9 +6892,10 @@
          [:a.retry.start-again {:href start-url :target "_blank" :rel "noopener"} (t :ui/start-again)])
        (when out?
          [:button.retry {:on-click #(sync/retry!) :aria-busy (boolean trying?)} (t (if trying? :ui/retrying :ui/retry))])
-       ;; the page goes through the sign-in again: our own, or one in front of the server
+       ;; the page goes through the sign-in again: our own, or one in front of the server — or is
+       ;; loaded for who is signed in now
        (when signed-out?
-         [:button.retry.sign-in-again {:on-click #(.reload js/location)} (t :ui/sign-in-again)])
+         [:button.retry.sign-in-again {:on-click #(.reload js/location)} (t (if (:another-person? @store/lost) :ui/load-anew :ui/sign-in-again))])
        [:button {:on-click #(do (when (or out? signed-out?) (swap! store/lost assoc :closed? true)) (reset! store/last-error nil))
                  :title (t :ui/close) :aria-label (t :ui/close)} [icons/icon :close]]]))]))
 
@@ -7852,7 +7856,8 @@
           {:keys [status checks version]} v
           act! (fn [op body] (-> (sync/graph-op op (merge {:graph gid :version version} body))
                                  (p/then (fn [_] (reset! state {}) (reload!)))
-                                 (p/catch (fn [e] (swap! state assoc :refusal (refusal-of e))))))
+                                 (p/catch (fn [e] (swap! state assoc :refusal (refusal-of e))))
+                                 (p/finally conv/refresh-waiting!)))
           export! #(-> (sync/graph-op "release-export" {:graph gid :version version})
                        (p/then (fn [text] (store/download! text "application/json"
                                                            (str (last (str/split gid #":")) "-" version ".json"))))
@@ -7947,6 +7952,12 @@
                (t :ui/rel-import-yes)]
               [:button.release-import-no {:ref focus! :on-click close!} (t :ui/cancel)]])]]))])))
 
+;; a release opened from «Waiting for me»: its row brought into view once it shows
+(defonce ^:private release-to (atom nil))
+(defn- open-release! [gid version]
+  (reset! release-to [gid version])
+  (set! js/location.hash (str "#/g/" (js/encodeURIComponent gid) "/ontology")))
+
 (defn- versions-section
   "Published versions (wiki/Ontology-Includes.md § 2.0): the list, newest
    first, and — for whoever may write the graph — «Publish version…» (an
@@ -7979,7 +7990,9 @@
          [:ul.version-list
           (for [v list]
             ^{:key (:version v)}
-            [:li.version-row
+            [:li.version-row {:ref (fn [^js el] (when (and el (= [gid (:version v)] @release-to))
+                                                  (reset! release-to nil)
+                                                  (js/setTimeout #(.scrollIntoView el #js {:block "center"}) 250)))}
              [:b.version-number (:version v)] " "
              [:span.muted (str/join " · " (remove str/blank? [(gt/day (:at v)) (:who v) (:note v)]))] " "
              [:code.version-hash {:title (:hash v)} (subs (str (:hash v)) 0 8)]
@@ -9111,11 +9124,11 @@
   "A conversation from the Conversations page, on its entity (its graph's
    deep link, the conversation open there): a node's popup — material and a
    question are on a node — a link's panel in its from-node's popup, the
-   graph's own page (a saved view's too)."
-  [{{:keys [kind id node from type to]} :target graph :graph}]
+   graph's own page (a saved view's too, and when the entity is gone)."
+  [{{:keys [kind id node from type to]} :target graph :graph removed :removed}]
   (let [g (str "#/g/" (js/encodeURIComponent graph))]
     (set! js/location.hash
-          (case kind
+          (case (if removed "graph" kind)
             ("node" "object" "item") (str g "/c/" (js/encodeURIComponent (if (= "node" kind) id node)))
             "edge" (do (reset! edge-open [from (keyword type) to]) (str g "/c/" (js/encodeURIComponent from)))
             (str g "/conversations/graph")))))
@@ -9142,12 +9155,12 @@
 
 (defn- sign-out!
   "Signed in here (not by a proxy): the session ends on the server, then at the
-   IdP; the edits held on this device go. No answer: the session goes on — the
-   banner says there is no connection, and nothing is let go."
+   IdP; the edits held on this device wait there for this person (`store/unsaved`).
+   No answer: the session goes on — the banner says there is no connection."
   []
   (-> (js/fetch "auth/logout" #js {:method "POST" :signal (js/AbortSignal.timeout 12000)})
       (.then (fn [^js r] (if (.-ok r) (.json r) (throw (js/Error. (str "HTTP " (.-status r)))))))
-      (.then (fn [^js d] (store/forget-unsaved!) (set! (.-location js/window) (or (.-to d) "/"))))
+      (.then (fn [^js d] (set! (.-location js/window) (or (.-to d) "/"))))
       (.catch sync/lost!)))
 
 (defn- role-hue "A role's stable hue: the same name, the same colour." [r]
@@ -9266,6 +9279,11 @@
                  ;; a window's count would be the window's, not the graph's
                  (not (store/windowed?)))
         [tracker kg])
+      ;; what waits for the person, from every page (loretile.server.waiting)
+      (let [{n :count more :more} @conv/waiting label (if (pos? n) (t :ui/waiting-n {"{n}" (str n (when more "+"))}) (t :ui/waiting))]
+        [:a.rbtn.sm.waiting-btn {:href "#/waiting" :title label :aria-label label :aria-current (when (= :waiting (:view @route)) "page")}
+         [icons/icon :inbox]
+         (when (pos? n) [:span.conv-badge.burger-badge {:aria-hidden true} n (when more "+")])])
       ;; signed in (the proxy's headers or OIDC): who, on the right — the account menu
       (when-let [p store/signed-in] [account-menu p])]
      [drawer]
@@ -9284,7 +9302,7 @@
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
      ;; a process or case page is read, not authored: running a process needs no copy (Flow's views)
-     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home :kpi :session :processes :process :case} (:view @route))
+     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :waiting :graph-conversations :home :kpi :session :processes :process :case} (:view @route))
        [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
@@ -9295,7 +9313,7 @@
          [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
-         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home :kpi :session :processes} view)))
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :waiting :home :kpi :session :processes} view)))
          [graphs-page]
          :else
        (case view
@@ -9326,12 +9344,13 @@
          :process ^{:key (str @store/current "/" (:id @route))} [proc/process-page @store/current (:id @route) (fn [id opts] [concept-panel kg id (assoc opts :reading? (not (writable?)))])]
          :case ^{:key (str @store/current "/" (:id @route))} [proc/case-page @store/current (:id @route) (fn [id opts] [concept-panel kg id (assoc opts :reading? (not (writable?)))])]
          :conversations [conv/page {:graph-name graph-name :open! open-conversation!}]
+         :waiting [conv/waiting-page {:graph-name graph-name :open-release! open-release!}]
          ;; the graph's own conversations (and its saved views'), from the top bar
          :graph-conversations [:div.page.conv-page
                                [:h2 [icons/icon :chat] (t :ui/conv-about-graph)]
                                ^{:key @store/current}
                                [conv/section {:gid @store/current :target {:kind "graph"} :empty (t :ui/conv-graph-empty)
-                                              :pred #(#{"graph" "view"} (get-in % [:target :kind]))}]]
+                                              :pred conv/on-graph?}]]
          ;; the assistant lives where you already are (Assistant design #1):
          ;; on the catalog, in learner mode, beside the courses
          :catalog [:div.split.catalog-split {:class "win-normal"} [catalog kg] [guide/view]]

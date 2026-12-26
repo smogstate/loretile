@@ -32,9 +32,9 @@
 
 ;; --- storage ------------------------------------------------------------------
 
-(def ^:private attempts-key "loretile-attempts")
+(def ^:private attempts-key (store/own-key "loretile-attempts"))
 (def ^:private marks-key "loretile-marks")         ; "off" = the learner hid the reader marks
-(def ^:private runs-key "loretile-learn-sessions")   ; {:current run :archived [run …]}
+(def ^:private runs-key (store/own-key "loretile-learn-sessions"))   ; {:current run :archived [run …]}
 (def ^:private max-archived 30)
 
 (defn- read-ls [k default]
@@ -1208,7 +1208,7 @@
 ;; wiki/Exercises.md «Scratchpads». NEVER evidence: nothing run here is an
 ;; attempt. The learner's code stays on this device, per course.
 
-(def ^:private scratch-key "loretile-scratch")   ; {course-id code}
+(def ^:private scratch-key (store/own-key "loretile-scratch"))   ; {course-id code}
 (defonce ^:private scratch-open (r/atom #{}))   ; course ids — closed by default in each course
 
 (defn- scratch-spec

@@ -11,7 +11,9 @@
    that is NEW.
 
    Shown on its entity: `section` (a node's popup, a link's panel, the
-   graph's page); the person's own list is `page` (#/conversations).
+   graph's page); the person's own list is `page` (#/conversations). What
+   waits for the person — tasks, releases, conversations — is `waiting-page`
+   (#/waiting), its count in the top bar.
 
    THE ASSISTANT answers only when asked — «Ask the assistant», or
    «@assistant» (ru «@ассистент», de «@assistent») in a message: it reads the
@@ -141,6 +143,17 @@
       (p/then (fn [{ts :tasks more :more}] (reset! tasks-more (boolean more)) (let [v (vec ts)] (swap! tasks #(if (= v %) % v)))))
       (p/catch (fn [_] nil))))
 
+;; --- «Waiting for me» (loretile.server.waiting) --------------------------------------------
+
+(defonce waiting (r/atom nil))   ; {:count :more? :rows? :error?} — the count from every poll, the rows once asked for
+
+(defn refresh-waiting!
+  "What waits for the person asked again: the list, and its count with it. A promise."
+  []
+  (-> (post-edn! "api/waiting" {:author (identity/current)})
+      (p/then (fn [{:keys [rows more]}] (reset! waiting (cond-> {:count (count rows) :rows rows} more (assoc :more true)))))
+      (p/catch #(swap! waiting assoc :error (ex-message %)))))
+
 (defn- refusal-words
   "A decision's refusal in the person's words: past the deadline, decided
    or withdrawn already (by whom), not theirs to decide — else the reason."
@@ -179,18 +192,24 @@
         (at-edge! c outcome values)
         (tasks! {:op "decide" :id (str (random-uuid)) :card id :outcome outcome}))
       (p/catch (fn [e] (swap! task-errors assoc id {:title (:title c) :why (refusal-words e)})))
-      (p/finally #(do (swap! task-busy disj id) (refresh-tasks!)))))
+      (p/finally #(do (swap! task-busy disj id) (refresh-tasks!) (refresh-waiting!)))))
 
 (defonce ^:private stamp (atom nil))
 
 (defn- poll!
   "Has any conversation changed — or a task card that may be the person's?
    Cheap requests (`{:stamp true}`, the person's own task stamp); only what
-   moved is asked again."
+   moved is asked again. How much waits for the person is asked beside them."
   []
   (-> (across! {:stamp true})
       (p/then (fn [{s :stamp}] (when (not= s @stamp) (reset! stamp s) (refresh!) (refresh-mine!))))
       (p/catch (fn [_] nil)))
+  (let [listed? #(= "#/waiting" js/location.hash)]
+    (if (listed?)
+      (refresh-waiting!)
+      (-> (post-edn! "api/waiting" {:count true :author (identity/current)})
+          (p/then #(when-not (or (listed?) (= % (dissoc @waiting :rows :error))) (reset! waiting %)))
+          (p/catch (fn [_] nil)))))
   (-> (tasks! {:op "stamp"})
       (p/then (fn [{s :stamp}] (when (not= s @task-stamp) (reset! task-stamp s) (refresh-tasks!))))
       (p/catch (fn [_] nil))))
@@ -198,10 +217,9 @@
 (defn watch!
   "Conversations kept current without a reload (others write too): asked
    on the graph pull's rhythm, every 10 s while the tab is visible, at once
-   when it shows again — the open conversation, the map's dots, the badge."
+   when it shows again — the open conversation, the map's dots, the badges."
   []
-  (refresh-mine!)
-  (refresh-tasks!)
+  (poll!)
   (js/setInterval #(when-not js/document.hidden (poll!)) 10000)
   (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (poll!))))
 
@@ -264,6 +282,7 @@
   (seen! c)
   (refresh! gid)
   (refresh-mine!)
+  (refresh-waiting!)
   c)
 
 (declare ask!)
@@ -474,7 +493,11 @@
 (defn on-edge? [[from type to] {{:keys [kind] :as tg} :target}]
   (and (= "edge" kind) (= [from (name type) to] [(:from tg) (:type tg) (:to tg)])))
 
-(defn on-graph? [c] (= "graph" (get-in c [:target :kind])))
+(defn on-graph?
+  "Is conversation `c` read on the graph's own page (#/conversations/graph):
+   about the graph, a saved view of it, or what is gone from it?"
+  [c]
+  (or (:removed c) (#{"graph" "view"} (get-in c [:target :kind]))))
 
 (defonce ^:private marks (atom [nil #{}]))
 
@@ -501,10 +524,10 @@
   (get-in (of-graph) [:counts :open]))
 
 (defn open-on-graph
-  "How many open conversations are about the open graph as a whole (or a
-   saved view of it) — no node of the map stands for them."
+  "How many open conversations of the open graph are `on-graph?` — no node of
+   the map stands for them."
   []
-  (count (filter #(and (= "open" (:status %)) (#{"graph" "view"} (get-in % [:target :kind]))) (:conversations (of-graph)))))
+  (count (filter #(and (= "open" (:status %)) (on-graph? %)) (:conversations (of-graph)))))
 
 ;; --- the composer: the name asked once, «@» mentions -----------------------------------
 
@@ -593,7 +616,8 @@
                             (p/catch (fn [e] (reset! err (ex-message e))))
                             (p/finally #(reset! busy false))))))
               open? (boolean (seq rows))]
-          [:div.conv-composer
+          ;; {}: a nil in its place is taken for the props, and the error coming then made the field anew, empty
+          [:div.conv-composer {}
            (when @err [:p.conv-error {:role "alert"} @err])
            [:div.conv-field
             [:textarea.conv-text {:ref #(reset! el %) :default-value "" :rows 1 :max-length 4000
@@ -712,10 +736,14 @@
     [:span.conv-avatar.ai {:aria-hidden true} "✦"]
     [:span.conv-avatar {:aria-hidden true :style {"--h" (hue author)}} (initials (who m))]))
 
+(declare task-card)
+(defonce ^:private task-to (atom nil))   ; the task pressed on `waiting-page`: its card brought into view, as `scroll-to`
+
 (defn- bubble
   "One message as a messenger bubble: the name unless `own` or `grouped`,
    the text formatted (`msgtext/parse`: marks, links, mention chips), the
-   time in its corner, then its source, task and cards."
+   time in its corner, then its source, task (the person's own open one as
+   its card: decided here) and cards."
   [gid c {:keys [at source] :as m} {:keys [own grouped names me]}]
   (let [ai? (= "assistant" (:author m))]
     [:div.conv-msg {:class [(cond ai? "ai" own "own" :else "other") (when grouped "grouped")] :data-author (:author m)}
@@ -726,13 +754,18 @@
         [:p.conv-said [watch-said (:watch m)]]
         (into [:div.conv-said] (mt/parse (:text m) {:names names :me me :blocks ai?})))
       (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
-      (when-let [{:keys [status title outcome decider-name decider]} (:task m)]
-        [:p.conv-task {:class status}
-         (case status
-           "decided" (t :ui/task-line-decided {"{title}" title "{outcome}" outcome "{name}" (or decider-name decider)})
-           "withdrawn" (t :ui/task-line-withdrawn {"{title}" title})
-           "expired" (t :ui/task-line-expired {"{title}" title})
-           (t :ui/task-line-open {"{title}" title}))])
+      (when-let [{:keys [status title outcome decider-name decider] :as task} (:task m)]
+        (if-let [own (when (= "open" status) (some #(when (= (:id task) (:id %)) %) @tasks))]
+          [:ul.task-cards {:ref (fn [^js el] (when (and el (= (:id own) @task-to))
+                                               (reset! task-to nil)
+                                               (js/setTimeout #(.scrollIntoView el #js {:block "center"}) 300)))}
+           [task-card (dissoc own :conversation) (constantly nil) {:on-decided #(refresh! gid)}]]
+          [:p.conv-task {:class status}
+           (case status
+             "decided" (t :ui/task-line-decided {"{title}" title "{outcome}" outcome "{name}" (or decider-name decider)})
+             "withdrawn" (t :ui/task-line-withdrawn {"{title}" title})
+             "expired" (t :ui/task-line-expired {"{title}" title})
+             (t :ui/task-line-open {"{title}" title}))]))
       (when (seq (:cards m))
         [:div.conv-chgs
          (for [card (:cards m)] ^{:key (:id card)} [change-card gid c m card])])
@@ -809,19 +842,22 @@
 
 (defn- clip [s n] (let [s (str s)] (if (> (count s) n) (str (subs s 0 n) "…") s)))
 
+(declare about)
+
 (defn- row
-  "One conversation folded: its first message, how many, open or resolved,
-   a dot when new — a tap opens it as a chat."
+  "One conversation folded: its first message — after what it was on, when that
+   is gone —, how many, open or resolved, a dot when new — a tap opens it as a chat."
   [gid {:keys [id messages status] :as c}]
   (let [open? (contains? @opened id)]
     [:div.conv {:class (str status (when open? " expanded")) :data-id id
                 ;; opened from the page, the palette, a chip: brought into view once it shows
                 :ref (fn [^js el] (when (and el (= id @scroll-to))
                                     (reset! scroll-to nil)
+                                    (when-let [^js d (.closest el "details")] (set! (.-open d) true))   ; a resolved one, folded away
                                     (js/setTimeout #(.scrollIntoView el #js {:block "nearest"}) 250)))}
      [:button.conv-head {:aria-expanded open? :on-click #(swap! opened (if open? disj conj) id)}
       (when (new? c) [:span.conv-new {:title (t :ui/conv-new) :aria-label (t :ui/conv-new)}])
-      [:span.conv-first (clip (text-of (first messages)) 140)]
+      [:span.conv-first (clip (str (when (:removed c) (str (about c) ": ")) (text-of (first messages))) 140)]
       [:span.conv-n [icons/icon :chat] (count messages)]
       [:span.conv-status (t (if (= "open" status) :ui/conv-open :ui/conv-resolved))]]
      (when open? [thread gid c])]))
@@ -887,12 +923,12 @@
           :else (or title id))))
 
 (defn- task-due
-  "A card's deadline from now — «due in 58 minutes», red once past —, the date on hover."
+  "A card's deadline from now — «due in 58 minutes», said to be overdue once past —, the date on hover."
   [deadline]
-  (let [d (js/Date. deadline) ms (.getTime d)]
+  (let [d (js/Date. deadline) ms (.getTime d) late? (< ms (js/Date.now))]
     (when-not (js/isNaN ms)
-      [:time.task-due {:class (when (< ms (js/Date.now)) "late") :date-time (.toISOString d) :title (when-said deadline)}
-       (t :ui/task-due {"{when}" (i18n/relative ms)})])))
+      [:time.task-due {:class (when late? "late") :date-time (.toISOString d) :title (when-said deadline)}
+       (t (if late? :ui/task-late :ui/task-due) {"{when}" (i18n/relative ms)})])))
 
 (defn task-card
   "One open task card: its title, graph and deadline, its form (the fields
@@ -1078,3 +1114,42 @@
                 [:span.conv-card-meta.muted
                  (t (if (= "open" status) :ui/conv-open :ui/conv-resolved)) " · " [icons/icon :chat] (count messages)
                  " · " (when-said changed)]]]))]))]))))
+
+(defn waiting-page
+  "#/waiting — «Waiting for me»: a plain list of what waits for the person's
+   decision or answer in any graph (loretile.server.waiting), a deadline
+   first, then the longest waiting. Nothing is decided here: a row leads to
+   where it is — a case's task to its page, any other to its conversation, a
+   release to its graph's list (`open-release!`)."
+  [_]
+  (refresh-waiting!)
+  (fn [{:keys [graph-name open-release!]}]
+    (let [{:keys [rows more error]} @waiting
+          go! (fn [{:keys [kind id graph version conversation] nid :case}]
+                (cond (= "release" kind) (open-release! graph version)
+                      (and nid (store/flow?)) (set! js/location.hash (str "#/g/" (js/encodeURIComponent graph) "/case/" (js/encodeURIComponent nid)))
+                      :else (do (reset! task-to id) (refresh-tasks!) (go-id! graph conversation))))]
+      [:div.page.conv-page.waiting-page
+       [:h2 [icons/icon :inbox] (t :ui/waiting)]
+       [:p.muted (t :ui/waiting-rule)]
+       (cond
+         (seq rows)
+         [:<>
+          [:ul.conv-cards
+           (for [{:keys [kind id graph version title at due] :as x} rows
+                 :let [[icon label] (case kind "task" [:check-circle :ui/waiting-task] "release" [:graphs :ui/waiting-release] [:chat :ui/waiting-conversation])]]
+             ^{:key (str kind id)}
+             [:li.conv-card {:data-kind kind :data-id id}
+              [:button.conv-card-open {:on-click #(go! x)}
+               [:span.conv-card-meta [icons/icon icon] (t label)]
+               [:span.conv-card-about (case kind "release" (str (graph-name graph) " · " version) "task" title (about x))]
+               (when-not (= "release" kind) [:span.conv-card-graph (graph-name graph)])
+               [:span.waiting-facts
+                (when-let [n (not-empty (who x))] [:span n])
+                [:time {:title (when-said at)} (i18n/relative at)]
+                (when-let [n (:for x)] [:span.task-for (t :ui/task-for {"{name}" n})])
+                (when due [task-due due])]]])]
+          (when more [:p.muted.waiting-more (t :ui/waiting-more {"{n}" (count rows)})])]
+         error [:p.conv-error {:role "alert"} (t :ui/home-error {"{why}" error})]
+         rows [:p.muted.waiting-none (t :ui/waiting-none)]
+         :else [:p.muted "…"])])))

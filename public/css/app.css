@@ -176,7 +176,7 @@ header h1 { font-size: 19px; margin: 0; letter-spacing: .4px; cursor: pointer; }
 .error button { background: transparent; border: none; color: #fff; }
 .error .retry { font-size: 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 8px; padding: 4px 12px; margin-left: auto; margin-right: 6px; white-space: nowrap; color: #fff; text-decoration: none; }
 .error .retry + .retry { margin-left: 0; }
-@media (max-width: 700px) { .error:has(.start-again) { flex-wrap: wrap; row-gap: 6px; } .error:has(.start-again) .error-text { flex: 1 0 100%; } }
+@media (max-width: 700px) { .error:has(.start-again, .sign-in-again) { flex-wrap: wrap; row-gap: 6px; } .error:has(.start-again, .sign-in-again) .error-text { flex: 1 0 100%; } }
 /* what was lost (store/losses): a line per graph, long words cut — «Copy» has them whole */
 /* in sight on a scrolled page too: over what scrolls, under the header's menus and lists */
 .losses { align-items: flex-start; gap: 12px; position: sticky; top: 0; z-index: 25; }
@@ -2007,6 +2007,13 @@ table.onto td.onto-name .onto-id { display: block; color: var(--muted); font-siz
 /* the person's news without opening the drawer */
 .burger { position: relative; }
 .burger-badge { position: absolute; top: -4px; right: -6px; margin-left: 0; min-width: 16px; line-height: 16px; padding: 0 4px; font-size: 10px; }
+/* «Waiting for me» in the top bar, right of the rest and left of the account */
+.waiting-btn { flex: none; margin-left: auto; text-decoration: none; }
+.tracker ~ .waiting-btn, .waiting-btn ~ .header-user { margin-left: 0; }
+.waiting-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 12px; color: var(--muted); }
+.waiting-facts .task-due { margin-left: 0; }
+/* a phone's bar keeps it, the open graph's name and the account in one row */
+@media (max-width: 560px) { header { padding: 10px 12px; gap: 8px; } header > .graph-switch { min-width: 7em; } }
 .conv-read-only, .conv-empty { margin: 6px 0; }
 a.vb-graph-convs { text-decoration: none; }
 .conv-page { max-width: 760px; margin: 0 auto; padding: 16px; }

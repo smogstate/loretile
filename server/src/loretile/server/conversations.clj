@@ -31,7 +31,6 @@
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.profile :as profile]
-            [loretile.schema :as schema]
             [loretile.server.conversation-store :as cs]
             [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
@@ -104,7 +103,7 @@
       cs
       (for [c cs] (update c :messages (fn [ms] (mapv #(if-let [t (get ts (:card %))] (assoc % :task t) %) ms)))))))
 
-(defn- annotated
+(defn annotated
   "Graph `gid`'s conversations `cs`, each with `:title` — what it is about in
    words (a link «A → reads as → B») — and `:removed` when that is gone; a
    task card's message with its state (`with-tasks`)."
@@ -396,17 +395,30 @@
 
 (def ^:private card-kinds #{"node" "link" "edit" "remove" "unlink"})
 
+(defn- plain?
+  "Is `x` data JSON can say, nested at most `n` deep: text names, finite
+   numbers? What is not would leave messages no query reads (KPIs, what waits
+   for a person) — everybody's page, not this one conversation."
+  [x n]
+  (cond (map? x) (and (pos? n) (every? (fn [[k v]] (and (or (string? k) (keyword? k)) (plain? v (dec n)))) x))
+        (sequential? x) (and (pos? n) (every? #(plain? % (dec n)) x))
+        (number? x) (Double/isFinite (double x))
+        :else (or (nil? x) (string? x) (keyword? x) (boolean? x))))
+
 (defn- cards-of
   "The change cards an assistant's message proposes, as stored: maps with a
    string `id` and a `kind` (node, link, edit, remove, unlink), at most 20,
    undecided (no `status`) — or nil when `cs` holds none, is too long or
-   nests deeper than `schema/max-depth` (SQLite would not read the messages)."
+   is no plain data (`plain?`, 20 deep)."
   [cs]
   (let [cs (when (sequential? cs)
              (vec (for [c (take 20 cs) :when (and (map? c) (string? (:id c)) (<= 1 (count (:id c)) 64)
                                                   (card-kinds (some-> (:kind c) name)))]
                     (dissoc c :status :by :name :at :change :note))))]
-    (when (and (seq cs) (not-any? #(schema/leaf coll? % (inc schema/max-depth)) cs) (<= (count (w cs)) (* 2 max-text))) cs)))
+    (when (and (seq cs) (every? #(plain? % 20) cs) (<= (count (w cs)) (* 2 max-text))) cs)))
+
+(def ^:private cards-problem
+  "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20, none too long, plain data at most 20 deep")
 
 (defn key-of [k] (when (and (string? k) (seq k)) (subs k 0 (min 300 (count k)))))
 
@@ -456,7 +468,7 @@
                          (when (empty? turns) "messages: [{text, ai?}]")
                          (some (comp text-problem :text) turns)
                          (when (and (some? cards) (not (and ai? (cards-of cards))))
-                           "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20, none too long or too deep")
+                           cards-problem)
                          (when (and (some? source) (not (and (string? source) (<= (count source) max-text))))
                            (str "source: at most " max-text " characters")))]
           (refused p))
@@ -534,7 +546,7 @@
   [gid {:keys [id text author mentions cards] ai? :ai}]
   (or (when-let [p (or (author-problem author) (text-problem text)
                        (when (and (some? cards) (not (and ai? (cards-of cards))))
-                         "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20, none too long or too deep"))]
+                         cards-problem))]
         (refused p))
       (changed! gid id (fn [c] (if (>= (count (:messages c)) max-messages)
                                  full
@@ -648,6 +660,45 @@
   [& [visible?]]
   (let [per (filter #((or visible? any?) (first %)) (q "SELECT graph, count(*), max(changed) FROM conversations GROUP BY graph"))]
     (str (reduce + 0 (map second per)) ":" (reduce max 0 (keep #(nth % 2) per)))))
+
+(defn- unanswered
+  "{person → {:id :graph :target :author :name :at}} of a conversation: the
+   latest message naming them («@») — those left out who wrote in it since."
+  [{:keys [id graph target messages]}]
+  (reduce (fn [m {:keys [author name at mentions]}]
+            (dissoc (reduce #(assoc %1 %2 {:id id :graph graph :target target :author author :name name :at at}) m mentions) author))
+          {} messages))
+
+;; [rows written when asked, {id [changed `unanswered`]}, a delay of {person → [theirs, the longest waiting first]}]
+(defonce ^:private open-kept (atom nil))
+
+(defn- open-unanswered
+  "{person → [`unanswered`]} over every open conversation, kept in memory: with
+   nothing written since the last ask it costs nothing, else only what changed
+   is read. ponytail: after a write every open one's id is looked at, some 30
+   ms per 10 000."
+  []
+  (let [n (ffirst (q "SELECT total_changes()"))   ; SQLite's own count: one connection writes here
+        now? #(= n (first @open-kept))]
+    (when-not (now?)
+      (locking open-kept   ; many ask at once after a start: one reads
+        (when-not (now?)
+          (let [was (second @open-kept)
+                ids (q "SELECT id, changed FROM conversations WHERE status='open'")
+                moved (into {} (for [part (partition-all 200 (for [[id changed] ids :when (not= changed (first (get was id)))] id))
+                                     [id :as row] (q (str "SELECT " cols " FROM conversations WHERE id IN (SELECT value FROM json_each(?))") (w part))]
+                                 [id [(peek row) (passed-over (str "conversation " id ": whom it waits for") #(unanswered (->conv row)))]]))
+                open (into {} (for [[id] ids] [id (or (moved id) (get was id))]))]
+            (reset! open-kept [n open (delay (update-vals (group-by key (mapcat (comp second val) open)) #(sort-by :at (map val %))))])))))
+    @(peek @open-kept)))
+
+(defn waiting
+  "The OPEN conversations of the graphs `visible?` lets them view that wait for
+   person `me`: the latest message naming them is later than their own last
+   one. The longest waiting first, at most `n` (`unanswered`); one that does
+   not read back hides no other."
+  [me visible? n]
+  (take n (filter (comp visible? :graph) (get (open-unanswered) me))))
 
 (defn index-all!
   "Every conversation not in the search index yet — a database from before

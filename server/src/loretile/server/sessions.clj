@@ -516,7 +516,7 @@
 
 (defn- norm [s] (-> (str/lower-case (str s)) (str/replace "ё" "е") (str/replace #"[^\p{L}\p{N}]+" " ") str/trim))
 
-(defn- clip
+(defn clip
   "Text `s` cut at `n` characters — never through one written as a surrogate pair (the write check refuses a half)."
   [s n]
   (let [s (str s)]

@@ -60,9 +60,9 @@ test:
 	@python3 kg/loretile/build.py --check
 	@node test/evals/score-test.js >/dev/null
 
-# every browser check, J at a time; each starts its own server (test/lib/app.js)
-# over public/ — build it first (`npm run dev` or `make release`). One log per
-# check in out/checks/, the summary in out/checks/summary.txt
+# every browser check, J at a time, each on its own server (test/lib/app.js), compiled once at the
+# beginning (test/checks.js), over public/ — build it first (`npm run dev` or `make engines` and
+# `npx shadow-cljs compile app`). One log per check in out/checks/, the summary in out/checks/summary.txt
 J ?= 8
 # the server's tests (projection, event store)
 test-server:
@@ -74,11 +74,7 @@ repl:
 	cd server && exec node ../test/lib/tmp.js clojure -M:test:repl
 
 checks:
-	@mkdir -p out/checks
-	@ls test/*-check.js | grep -v -e i18n-check -e no-addon-content-check -e mcp-check -e landing-check -e scale40k-server-check \
-	  | xargs -P $(J) -I{} sh -c 'n=$$(basename {} -check.js); if timeout 600 node {} > out/checks/$$n.log 2>&1; then echo "OK   $$n"; else echo "FAIL $$n"; fi' \
-	  | tee out/checks/summary.txt
-	@! grep -q FAIL out/checks/summary.txt
+	@J=$(J) node test/checks.js
 
 # EVALS: a REAL model through the app's pipeline, ontology extraction scored (test/evals/README.md).
 # Not in test or checks: it needs a gateway and spends tokens. N=3 CASES=… DOORS=file,drop,words COMPARE=<earlier.json>

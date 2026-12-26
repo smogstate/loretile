@@ -4,7 +4,7 @@
 // deterministic. Usage: node test/learn-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
-const { startApp, live, liveEval } = require('./lib/app');
+const { startApp, live, liveEval, pressAt } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -453,13 +453,11 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
     // an answer tapped twice, the second tap on the question that came to its place: one question answered (loretile.final)
     for (const sel of ['.opt', '.dont-know']) {
       const live1 = '.qcard:not(.done) ' + sel, done = () => ph.$$eval('.qcard.done', (cs) => cs.length);
-      const spot = () => ph.$eval(live1, (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
-      await sleep(1000); const was = await done(), p = await spot(), t = Date.now();
-      await ph.touchscreen.tap(...p);
+      const spot = () => ph.$eval(live1, (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      await sleep(1000); const was = await done(), at = await pressAt(ph, await spot());
       await ph.waitForFunction((n) => document.querySelectorAll('.qcard.done').length > n && document.querySelector('.qcard:not(.done)'), { polling: 10, timeout: 5000 }, was);
-      const q = await spot(); await sleep(Math.max(0, 250 - (Date.now() - t))); await ph.touchscreen.tap(...q);
-      const ms = Date.now() - t; await sleep(800);
-      check(await done() === was + 1, `${sel} tapped twice (${ms} ms) answers one question: ${await done() - was}`);
+      await pressAt(ph, await spot(), { at: at + 250 }); await sleep(800);
+      check(await done() === was + 1, `${sel} tapped twice, 250 ms apart, answers one question: ${await done() - was}`);
     }
     // the header's progress never pushes the page wider than the phone (D1, 2026-11-21)
     // measured with the LONGEST progress the header shows (the final's), on the course's long title

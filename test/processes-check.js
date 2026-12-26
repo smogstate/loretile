@@ -24,7 +24,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp, packagesFrom, live: press, rested } = require('./lib/app');
+const { startApp, packagesFrom, live: press, pressAt, rested } = require('./lib/app');
 const N = require('./lib/notice');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -699,14 +699,13 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       // on the phone: «Back» tapped twice, 220 ms apart — the outcomes come back under the finger and take no press yet
       {
         const third = '.proc-waiting .task-outcome[data-outcome="ask-for-documents"]';
-        const tap = async (sel) => { const p = await bert.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }); return bert.touchscreen.tap(p.x, p.y); };
+        const tap = async (sel, at) => { const p = await bert.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }); return pressAt(bert, p, { at }); };
         await bert.$eval('.proc-waiting', (e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
         await bert.waitForSelector('.proc-waiting .task-outcome[data-outcome="reject"]:not([aria-disabled="true"])');
         await tap('.proc-waiting .task-outcome[data-outcome="reject"]'); await bert.waitForSelector('.task-confirm-back'); await sleep(1000);
-        const t = Date.now(); await tap('.task-confirm-back'); await bert.waitForSelector(third); await sleep(Math.max(0, 220 - (Date.now() - t))); await tap(third);
-        const after = Date.now() - t; await sleep(1500);
+        const at = await tap('.task-confirm-back'); await bert.waitForSelector(third); await tap(third, at + 220); await sleep(1500);
         const two = await flowCard({ op: 'get', id: 'g-0', card: approveCard.card.id });
-        check(two.status === 'open', `(b) phone: «Back» tapped twice (${after} ms) decides nothing: ${two.status} ${two.outcome || ''}`);
+        check(two.status === 'open', `(b) phone: «Back» tapped twice, 220 ms apart, decides nothing: ${two.status} ${two.outcome || ''}`);
       }
       // leaving isMobile reloads the page: wait for the card again
       await bert.setViewport({ width: 1280, height: 900 }); await until(bert, () => document.querySelector('.proc-waiting .task-outcome[data-outcome="reject"]'), 15000);
